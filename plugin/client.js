@@ -4,7 +4,7 @@ window.__ModuleLoader__.load({
     const React = require("react");
     const h = React.createElement;
 
-    const PLUGIN_VERSION = "1.7.2";
+    const PLUGIN_VERSION = "1.7.3";
     const SECTION_ID = "skill-scout";
     const TURN_SKILLS_CHANNEL = "/dsh-skill-scout-turn-skills";
     const RECOMMENDED = Object.freeze({ minDownloads: 1000, minStars: 20 });
@@ -26,6 +26,12 @@ window.__ModuleLoader__.load({
         eyebrow: "SKILL SCOUT / 推荐准入控制",
         title: "推荐准入条件",
         subtitle: "决定市场候选何时有资格进入隔离审计。这里只调整推荐门槛；隔离、静态审计、逐文件复核仍会照常执行。",
+        scopeTitle: "技能生效范围",
+        scopeHelp: "按收益决定是否开始检索：加入合适技能能让任务结果更好，就启用技能侦察并检索；不会带来实际帮助就不添加技能。默认标准判定较保守，只覆盖典型高价值任务与明确的交付物请求；开启下方探索模式后，会较大幅度放宽“是否值得检索”的判定，把更多存在改进机会的任务纳入检索，但仍跳过问候、简单计算、基础定义、纯查询等零收益场景。探索模式不会降低候选的推荐准入门槛、隔离审计、逐文件复核或激活门槛。",
+        exploratoryLabel: "探索模式",
+        exploratoryHint: "放宽触发判定：即使不是典型技能任务，只要存在借助技能改善结果的可能，也会先检查已装技能并检索候选；搜索信号只表示“值得看看”，没有明显增益就不添加技能。仅放宽检索触发，不降低推荐门槛、隔离审计与逐文件复核要求。",
+        exploratoryOn: "已开启",
+        exploratoryOff: "已关闭",
         versionLabel: "插件版本",
         loading: "正在读取当前配置…",
         enabled: "已启用",
@@ -53,7 +59,7 @@ window.__ModuleLoader__.load({
         reset: "恢复推荐值",
         dirty: "有未保存的更改",
         inSync: "已与宿主配置同步",
-        saved: "已保存，工具与提示词已使用新门槛",
+        saved: "已保存，工具与提示词已应用新设置",
         saveFailed: "保存未确认写入，配置没有生效；草稿已保留，可重试。",
         invalid: "请输入 {min}–{max} 的整数",
         invalidFix: "请先修正标红的字段再保存。",
@@ -160,6 +166,12 @@ window.__ModuleLoader__.load({
         eyebrow: "SKILL SCOUT / ROUTING CONTROL",
         title: "Recommendation floors",
         subtitle: "Decide when a marketplace candidate is eligible for quarantined review. These thresholds do not skip isolation, static audit, or file-by-file code review.",
+        scopeTitle: "Skill trigger scope",
+        scopeHelp: "Decide by expected benefit whether to start searching: if adding an appropriate skill could make the task result better, activate Skill Scout and search; if it would add no real value, do not add a skill. Standard judgment stays conservative and covers typical high-value tasks and explicit deliverable requests. Turning on Exploration mode below significantly relaxes the 'worth searching' threshold so more tasks with a plausible improvement opportunity are checked, while greetings, simple arithmetic, basic definitions, and pure lookups still gain nothing and are skipped. Exploration mode never lowers recommendation floors, isolation, static audit, file-by-file review, or activation gates.",
+        exploratoryLabel: "Exploration mode",
+        exploratoryHint: "Relaxes the trigger: even outside typical skill categories, if a skill could plausibly improve the result, first check installed skills and search candidates. A scout signal only means 'worth checking'; if nothing clearly helps, do not add a skill. Only the search trigger is relaxed—recommendation floors, isolation, audit, and file-by-file review are unchanged.",
+        exploratoryOn: "On",
+        exploratoryOff: "Off",
         versionLabel: "Plugin version",
         loading: "Reading current configuration…",
         enabled: "Enabled",
@@ -187,7 +199,7 @@ window.__ModuleLoader__.load({
         reset: "Restore recommended",
         dirty: "Unsaved changes",
         inSync: "Synced with host configuration",
-        saved: "Saved. The tool and guidance now use the new floors.",
+        saved: "Saved. Tools and guidance now use the new settings.",
         saveFailed: "Save was not confirmed; configuration did not change. Your draft is kept for retry.",
         invalid: "Enter a whole number from {min} to {max}",
         invalidFix: "Fix the highlighted fields before saving.",
@@ -1522,6 +1534,7 @@ window.__ModuleLoader__.load({
       return {
         minDownloads: clampNumber(value.minDownloads, RECOMMENDED.minDownloads, LIMITS.minDownloads),
         minStars: clampNumber(value.minStars, RECOMMENDED.minStars, LIMITS.minStars),
+        exploratoryMode: value.exploratoryMode === true,
         longStayEnabled: value.longStayEnabled === true,
         tempTtlMinutes: clampNumber(value.tempTtlMinutes, DEFAULT_LIFECYCLE.tempTtlMinutes, LIMITS.tempTtlMinutes),
         longStayTtlMinutes: clampNumber(value.longStayTtlMinutes, DEFAULT_LIFECYCLE.longStayTtlMinutes, LIMITS.longStayTtlMinutes),
@@ -1532,6 +1545,7 @@ window.__ModuleLoader__.load({
       return {
         minDownloads: String(settings.minDownloads),
         minStars: String(settings.minStars),
+        exploratoryMode: settings.exploratoryMode === true,
         longStayEnabled: settings.longStayEnabled === true,
         tempTtlMinutes: String(settings.tempTtlMinutes),
         longStayTtlMinutes: String(settings.longStayTtlMinutes),
@@ -1567,11 +1581,30 @@ window.__ModuleLoader__.load({
 
     async function commitWithRetry(scope, field, value, attempts = 4) {
       let attempt = 0;
-      const once = async () => {
+      const hostMatches = () => {
         try {
-          const ok = await scope.set(field, value);
-          if (ok === true) return true;
-        } catch {}
+          const raw = scope?.getSnapshot?.()?.value;
+          const current = raw && typeof raw === "object" && typeof raw.get === "function" ? raw.get(field) : raw?.[field];
+          if (typeof value === "boolean") return (current === true) === value;
+          return current === value;
+        } catch {
+          return false;
+        }
+      };
+      const once = async () => {
+        let timer;
+        try {
+          const result = await Promise.race([
+            Promise.resolve().then(() => scope.set(field, value)).catch(() => false),
+            new Promise((resolve) => { timer = setTimeout(() => resolve("timeout"), 900); }),
+          ]);
+          if (result === true) return true;
+        } catch {} finally {
+          if (timer !== undefined) clearTimeout(timer);
+        }
+        // Some host builds apply a boolean config change but leave the setter's
+        // promise pending; trust the host snapshot before retrying or reporting failure.
+        if (hostMatches()) return true;
         attempt += 1;
         if (attempt >= attempts) return false;
         await sleep(320);
@@ -1947,7 +1980,7 @@ window.__ModuleLoader__.load({
 
       React.useEffect(() => {
         if (!dirty && !saving && !loading) setDraft(toDraft(hostValue));
-      }, [hostValue.minDownloads, hostValue.minStars, hostValue.longStayEnabled, hostValue.tempTtlMinutes, hostValue.longStayTtlMinutes, loading, dirty, saving]);
+      }, [hostValue.minDownloads, hostValue.minStars, hostValue.exploratoryMode, hostValue.longStayEnabled, hostValue.tempTtlMinutes, hostValue.longStayTtlMinutes, loading, dirty, saving]);
 
       const parsed = parseDraft(draft);
       const valid = parsed.downloadsValid && parsed.starsValid && parsed.tempValid && parsed.longValid;
@@ -1988,6 +2021,7 @@ window.__ModuleLoader__.load({
         const target = {
           minDownloads: parsed.downloads,
           minStars: parsed.stars,
+          exploratoryMode: draft.exploratoryMode === true,
           longStayEnabled: draft.longStayEnabled === true,
           tempTtlMinutes: parsed.tempTtl,
           longStayTtlMinutes: parsed.longTtl,
@@ -1995,7 +2029,7 @@ window.__ModuleLoader__.load({
         setSaving(true);
         setFeedback({ tone: "info", text: t("saving") });
         try {
-          for (const field of ["minDownloads", "minStars", "longStayEnabled", "tempTtlMinutes", "longStayTtlMinutes"]) {
+          for (const field of ["minDownloads", "minStars", "exploratoryMode", "longStayEnabled", "tempTtlMinutes", "longStayTtlMinutes"]) {
             if (target[field] === hostValue[field]) continue;
             const ok = await commitWithRetry(scope, field, target[field]);
             if (!ok) throw new Error("config-set-not-confirmed");
@@ -2074,6 +2108,35 @@ window.__ModuleLoader__.load({
         h("style", null, CSS),
         hero,
         !writable ? h("div", { className: "dsc-banner", role: "status" }, t("readOnly")) : null,
+        h("section", { className: "dsc-panel", key: "scope" },
+          h("div", { className: "dsc-panel-head" },
+            h("div", { className: "dsc-panel-heading" },
+              h(HelpTitle, { title: t("scopeTitle"), help: t("scopeHelp"), tipId: "dsc-help-scope" }),
+            ),
+          ),
+          h("div", { className: "dsc-switch-row" },
+            h("div", { className: "dsc-switch-copy" },
+              h("label", { className: "dsc-switch-title", htmlFor: "dsc-exploratory" },
+                h("span", null, t("exploratoryLabel")),
+                h("span", { className: "dsc-switch-state", "data-on": draft.exploratoryMode ? "true" : "false" },
+                  draft.exploratoryMode ? t("exploratoryOn") : t("exploratoryOff"),
+                ),
+              ),
+              h("p", { className: "dsc-hint", id: "dsc-exploratory-hint", style: { margin: 0 } }, t("exploratoryHint")),
+            ),
+            h("label", { className: "dsc-switch" },
+              h("input", {
+                type: "checkbox",
+                id: "dsc-exploratory",
+                checked: draft.exploratoryMode,
+                disabled: disabled,
+                "aria-describedby": "dsc-exploratory-hint",
+                onChange: (event) => updateDraft({ exploratoryMode: event.target.checked }),
+              }),
+              h("span", { className: "dsc-switch-track", "aria-hidden": "true" }),
+            ),
+          ),
+        ),
         h("section", { className: "dsc-panel", key: "ledger" },
           h("div", { className: "dsc-panel-head" },
             h("div", { className: "dsc-panel-heading" },

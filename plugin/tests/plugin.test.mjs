@@ -101,7 +101,8 @@ test("apply registers runtime skill, native tool, and routing guidance", () => {
   assert.equal(skill.resourceBase.kind, "directory");
   assert.ok(!skill.content.trimStart().startsWith("---"));
   assert.match(skill.content, /^# Skill Scout/);
-  assert.match(skill.description, /^Use before substantial or deliverable-oriented tasks/);
+  assert.match(skill.description, /^Use before tasks when an installed or marketplace skill could materially improve the result/);
+  assert.match(skill.description, /If adding a skill would not genuinely help, do not add one/);
   assert.ok(statSync(join(skill.resourceBase.path, "scripts", "skill_scout.py")).isFile());
   const tool = ctx.registeredTools.get("skill_scout");
   assert.equal(tool.parameters.required[0], "command");
@@ -123,7 +124,7 @@ test("apply registers runtime skill, native tool, and routing guidance", () => {
 test("frontmatter parsing produces clean runtime skill content", () => {
   const raw = readFileSync(join(ROOT, "skill", "SKILL.md"), "utf8");
   assert.match(stripFrontmatter(raw).trimStart(), /^# Skill Scout/);
-  assert.match(parseSkillDescription(raw), /^Use before substantial or deliverable-oriented tasks/);
+  assert.match(parseSkillDescription(raw), /^Use before tasks when an installed or marketplace skill could materially improve the result/);
   assert.equal(parseSkillDescription("no frontmatter"), "");
 });
 
@@ -132,6 +133,7 @@ test("Config schema and normalizeConfig enforce bounded settings", () => {
   assert.deepEqual(normalizeConfig(Config({ minDownloads: 500, minStars: 5 })), {
     minDownloads: 500,
     minStars: 5,
+    exploratoryMode: false,
     longStayEnabled: false,
     tempTtlMinutes: 5,
     longStayTtlMinutes: 1440,
@@ -149,6 +151,7 @@ test("Config schema and normalizeConfig enforce bounded settings", () => {
     {
       minDownloads: SETTINGS_LIMITS.minDownloads.min,
       minStars: SETTINGS_LIMITS.minStars.min,
+      exploratoryMode: false,
       longStayEnabled: false,
       tempTtlMinutes: DEFAULT_SETTINGS.tempTtlMinutes,
       longStayTtlMinutes: DEFAULT_SETTINGS.longStayTtlMinutes,
@@ -157,6 +160,7 @@ test("Config schema and normalizeConfig enforce bounded settings", () => {
   assert.deepEqual(normalizeConfig({ minDownloads: 999_999_999, minStars: 999_999_999 }), {
     minDownloads: SETTINGS_LIMITS.minDownloads.max,
     minStars: SETTINGS_LIMITS.minStars.max,
+    exploratoryMode: false,
     longStayEnabled: false,
     tempTtlMinutes: DEFAULT_SETTINGS.tempTtlMinutes,
     longStayTtlMinutes: DEFAULT_SETTINGS.longStayTtlMinutes,
@@ -166,11 +170,15 @@ test("Config schema and normalizeConfig enforce bounded settings", () => {
     {
       minDownloads: DEFAULT_SETTINGS.minDownloads,
       minStars: DEFAULT_SETTINGS.minStars,
+      exploratoryMode: false,
       longStayEnabled: true,
       tempTtlMinutes: SETTINGS_LIMITS.tempTtlMinutes.max,
       longStayTtlMinutes: SETTINGS_LIMITS.longStayTtlMinutes.min,
     },
   );
+  assert.equal(normalizeConfig({ exploratoryMode: true }).exploratoryMode, true);
+  assert.equal(normalizeConfig({ exploratoryMode: "yes" }).exploratoryMode, false);
+  assert.equal(normalizeConfig(Config({ exploratoryMode: true })).exploratoryMode, true);
 });
 
 test("configured floors flow into tool schema, guidance, and validation", () => {
@@ -180,6 +188,13 @@ test("configured floors flow into tool schema, guidance, and validation", () => 
   assert.equal(schema.properties.min_endorsements.minimum, SETTINGS_LIMITS.minStars.min);
   assert.match(schema.properties.min_downloads.description, /configured floor is 250/);
   assert.match(makeRoutingGuidance(custom), /downloads\/installs >= 250, skill-level stars\/likes >= 5/);
+  assert.match(makeRoutingGuidance(DEFAULT_SETTINGS), /Judgment mode is STANDARD/);
+  assert.match(makeRoutingGuidance(DEFAULT_SETTINGS), /Decide by expected benefit/);
+  const exploratoryGuidance = makeRoutingGuidance({ ...DEFAULT_SETTINGS, exploratoryMode: true });
+  assert.match(exploratoryGuidance, /Judgment mode is EXPLORATORY/);
+  assert.match(exploratoryGuidance, /threshold for starting skill discovery is significantly lower/);
+  assert.match(exploratoryGuidance, /never relaxes these floors or the isolation, static audit/);
+  assert.doesNotMatch(makeRoutingGuidance(DEFAULT_SETTINGS), /Judgment mode is EXPLORATORY/);
   assert.throws(
     () => validateToolArgs({ command: "search", query: ["x"], min_downloads: 249 }, custom),
     /must be >= 250/,
@@ -336,6 +351,24 @@ test("registered native tool executes list end to end with isolated state", asyn
     assert.equal(routed.result.primary_category, "presentation");
     assert.deepEqual(routed.result.suggested_queries, ["ppt", "presentation", "slides"]);
     assert.deepEqual(routed.result.aliases, [{ from: "ptt", to: "ppt" }]);
+    assert.equal(routed.result.routing_mode, "standard");
+    assert.equal(routed.result.exploratory, false);
+    const standardPlan = await tool.execute({ command: "route", task: "帮我做一个旅行计划" }, { signal: new AbortController().signal });
+    assert.equal(standardPlan.ok, true);
+    assert.equal(standardPlan.result.needs_skill, false);
+    const ctx2 = makeFakeCtx();
+    apply(ctx2, { ...DEFAULT_SETTINGS, exploratoryMode: true });
+    const guidance2 = ctx2.sections.get("skill-scout-routing").text;
+    assert.match(typeof guidance2 === "function" ? guidance2({}) : guidance2, /Judgment mode is EXPLORATORY/);
+    const tool2 = ctx2.registeredTools.get("skill_scout");
+    const exploratoryPlan = await tool2.execute({ command: "route", task: "帮我做一个旅行计划" }, { signal: new AbortController().signal });
+    assert.equal(exploratoryPlan.ok, true);
+    assert.equal(exploratoryPlan.result.needs_skill, true);
+    assert.equal(exploratoryPlan.result.routing_mode, "exploratory");
+    assert.equal(exploratoryPlan.result.general_hint, "planning");
+    assert.ok(exploratoryPlan.result.suggested_queries.includes("task planning"));
+    const exploratorySimple = await tool2.execute({ command: "route", task: "1+1等于几" }, { signal: new AbortController().signal });
+    assert.equal(exploratorySimple.result.needs_skill, false);
   } finally {
     if (previous === undefined) delete process.env.SKILL_SCOUT_HOME;
     else process.env.SKILL_SCOUT_HOME = previous;
@@ -675,7 +708,11 @@ test("manifest, locales, icon, and bundled files are complete and self-contained
   assert.match(clientSource, /dsc-folder-row/);
   assert.match(clientSource, /LongStayConfirmDialog/);
   assert.match(clientSource, /dsc-modal-backdrop/);
-  assert.equal((clientSource.match(/h\(HelpTitle/g) || []).length, 5);
+  assert.equal((clientSource.match(/h\(HelpTitle/g) || []).length, 6);
+  assert.match(clientSource, /dsc-help-scope/);
+  assert.match(clientSource, /exploratoryHint/);
+  assert.match(clientSource, /exploratoryMode/);
+  assert.match(clientSource, /const hostMatches/);
   assert.equal(clientSource.includes("dsc-history-title-wrap"), false);
   assert.equal(clientSource.includes('t("panelMeta")'), false);
   assert.equal(clientSource.includes('t("longLifeDesc")'), false);

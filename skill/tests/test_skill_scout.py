@@ -359,8 +359,6 @@ class TaskRoutingAndRankingTests(unittest.TestCase):
             "1+1等于几",
             "什么是PPT？",
             "PPT和Word有什么区别",
-            "如何写PPT",
-            "怎么用Excel做透视表",
             "帮我上网搜索一下最新AI新闻",
             "查一下今天北京天气",
             "推荐几个好玩的游戏",
@@ -411,9 +409,83 @@ class TaskRoutingAndRankingTests(unittest.TestCase):
                 self.assertIn(expected, r["categories"])
                 self.assertGreaterEqual(len(r["keywords"]), 3)
                 self.assertTrue(1 <= len(r["suggested_queries"]) <= 4)
-        for task in ["推荐几款海报设计软件", "什么是数据库索引", "如何设计一个logo", "翻译一下这句话", "安全审计是什么"]:
+        for task in ["推荐几款海报设计软件", "什么是数据库索引", "翻译一下这句话", "安全审计是什么"]:
             with self.subTest(task=task):
                 self.assertFalse(ss.route_task(task)["needs_skill"])
+
+    def test_route_standard_value_first_howto_and_object_help(self) -> None:
+        # Standard mode remains conservative but now recognizes concrete
+        # how-to/direct-help requests around a real artifact or skill action.
+        for task, expected_category in [
+            ("如何写PPT", "presentation"),
+            ("怎么用Excel做透视表", "spreadsheet"),
+            ("如何设计一个logo", "design"),
+            ("帮我看看这份PPT", "presentation"),
+        ]:
+            with self.subTest(task=task):
+                r = ss.route_task(task)
+                self.assertTrue(r["needs_skill"])
+                self.assertEqual(r["decision"], "scout")
+                self.assertEqual(r["routing_mode"], "standard")
+                self.assertFalse(r["exploratory"])
+                self.assertEqual(r["primary_category"], expected_category)
+                self.assertTrue(1 <= len(r["suggested_queries"]) <= 4)
+        # No concrete artifact/action benefit: standard still skips.
+        for task in ["如何提高写作水平", "帮我做一个旅行计划", "翻译一下这句话"]:
+            with self.subTest(task=task):
+                self.assertFalse(ss.route_task(task)["needs_skill"])
+
+    def test_route_exploratory_mode_broadens_without_forcing_no_benefit(self) -> None:
+        # Plausibly beneficial generic/partial tasks become worth checking.
+        cases = [
+            ("如何提高写作水平", "writing-communication", "writing"),
+            ("帮我做一个旅行计划", "planning", "task planning"),
+            ("帮我复习一下考试重点", "learning", "study skills"),
+            ("把这段文字翻译成英文", "translation", "translation"),
+            ("帮我分析一下这个方案的利弊", "ideation", "decision making"),
+        ]
+        for task, hint, query in cases:
+            with self.subTest(task=task):
+                r = ss.route_task(task, exploratory=True)
+                self.assertTrue(r["needs_skill"])
+                self.assertEqual(r["decision"], "scout")
+                self.assertEqual(r["routing_mode"], "exploratory")
+                self.assertTrue(r["exploratory"])
+                self.assertEqual(r.get("general_hint"), hint)
+                self.assertIn(query, r["suggested_queries"])
+                self.assertTrue(1 <= len(r["suggested_queries"]) <= 4)
+        # Partial artifact match without an action also becomes worthy of a look.
+        partial = ss.route_task("这份Excel表格太乱了", exploratory=True)
+        self.assertTrue(partial["needs_skill"])
+        self.assertIn("spreadsheet", partial["categories"])
+        # Even in exploration mode, zero/no-concrete-benefit requests stay skipped.
+        for task in [
+            "你好", "谢谢", "1+1等于几", "什么是数据库索引", "安全审计是什么",
+            "推荐几款海报设计软件", "推荐一个做PPT的软件", "帮我上网搜索一下最新AI新闻",
+            "查一下今天北京天气", "翻译一下这句话", "如何提高效率",
+        ]:
+            with self.subTest(task=task):
+                r = ss.route_task(task, exploratory=True)
+                self.assertFalse(r["needs_skill"])
+                self.assertEqual(r["decision"], "skip")
+                self.assertEqual(r["routing_mode"], "exploratory")
+                self.assertEqual(r["suggested_queries"], [])
+        # Standard mode does not get the generic relaxation.
+        self.assertFalse(ss.route_task("帮我做一个旅行计划")["needs_skill"])
+
+    def test_route_cli_exploratory_flag_and_environment(self) -> None:
+        task = "帮我做一个旅行计划"
+        with mock.patch.object(ss, "_print_json") as printed, mock.patch.dict(ss.os.environ, {}, clear=False):
+            ss.os.environ.pop("SKILL_SCOUT_EXPLORATORY_MODE", None)
+            self.assertEqual(ss.main(["route", "--json", "--", task]), 0)
+            self.assertFalse(printed.call_args[0][0]["needs_skill"])
+            self.assertEqual(printed.call_args[0][0]["routing_mode"], "standard")
+            self.assertEqual(ss.main(["route", "--exploratory-mode", "--json", "--", task]), 0)
+            self.assertTrue(printed.call_args[0][0]["needs_skill"])
+            self.assertEqual(printed.call_args[0][0]["routing_mode"], "exploratory")
+            with mock.patch.dict(ss.os.environ, {"SKILL_SCOUT_EXPLORATORY_MODE": "1"}):
+                self.assertEqual(ss.main(["route", "--json", "--", task]), 0)
+                self.assertTrue(printed.call_args[0][0]["needs_skill"])
 
     def test_search_applies_ptt_alias_before_network_and_ranks_popularity_and_quality(self) -> None:
         def cand(cid: str, downloads: int, stars: int, *, eligible: bool = True, queries: list[str] | None = None) -> dict:

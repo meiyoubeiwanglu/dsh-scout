@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 
-VERSION = "1.5.0"
+VERSION = "1.5.1"
 SCHEMA_VERSION = 1
 USER_AGENT = f"skill-scout/{VERSION} (local skill safety helper)"
 DEFAULT_TIMEOUT = 25
@@ -388,7 +388,7 @@ _CREATION_REQUEST_RE = re.compile(
 )
 _SIMPLE_DEFINITION_RE = re.compile(
     r"^\s*(?:(?:请问|问一下|想知道|谁能告诉我)[,，\s]*)?"
-    r"(?:什么是|啥是|什么叫|.*?(?:是什么|是啥|是什么意思|什么含义|什么定义|怎么读|怎么拼|有什么区别|区别是什么|和.+?有什么区别))"
+    r"(?:(?:什么是|啥是|什么叫)\s*\S.*|.*?(?:是什么|是啥|是什么意思|什么含义|什么定义|怎么读|怎么拼|有什么区别|区别是什么|和.+?有什么区别))"
     r"\s*[？?。.!！]*\s*$",
     re.I,
 )
@@ -604,12 +604,103 @@ def normalize_search_query(query: str) -> str:
     return " ".join(_PTT_ALIAS_RE.sub("ppt", str(query)).split()).strip()
 
 
-def route_task(task: str) -> dict[str, Any]:
+_EXPLORATORY_ACTION_RE = re.compile(
+    r"(?i)(?<![a-z])(?:make|create|write|draft|build|design|develop|implement|edit|revise|polish|format|convert|summari[sz]e|analy[sz]e|plan|prepare|organi[sz]e|research|review|improve|optimi[sz]e|fix|debug|learn|study|compare|choose|decide|brainstorm|translate|extract|merge|split|generate|calculate|schedule|manage|fix|debug)(?![a-z])"
+    r"|写|做|制作|生成|创建|设计|开发|编写|实现|搭建|整理|分析|处理|排版|转换|优化|改进|润色|改写|总结|摘要|概括|提炼|规划|计划|制定|策划|安排|调研|研究|评估|审查|检查|修复|调试|自动化|查找|管理|准备|学习|复习|比较|对比|选择|决策|头脑风暴|提取|合并|拆分|编辑|翻译|计算|预测|建模|归类|清单|模板|方案|建议"
+)
+
+_GENERAL_QUERY_HINTS: list[dict[str, Any]] = [
+    {
+        "id": "planning",
+        "label": "计划与项目管理",
+        "pattern": r"(?i)计划|规划|安排|日程|待办|时间管理|旅行|行程|路线|项目|里程碑|目标|优先级|规划表|排期|plan|schedule|calendar|roadmap|itinerary|project|milestone|priority|to-?do",
+        "queries": ["task planning", "project management", "time management"],
+        "keywords": ["task planning", "project management", "time management", "planning", "优先级", "计划", "日程"],
+    },
+    {
+        "id": "learning",
+        "label": "学习与复习",
+        "pattern": r"(?i)学习|复习|备考|考试|背诵|记忆|题库|读书笔记|study|learn|revise|exam|flashcard|memor",
+        "queries": ["study skills", "learning", "flashcards"],
+        "keywords": ["study skills", "learning", "flashcards", "复习", "学习计划", "备考"],
+    },
+    {
+        "id": "translation",
+        "label": "翻译与本地化",
+        "pattern": r"(?i)翻译|译成|译为|本地化|translate|translation|locali[sz]e",
+        "queries": ["translation", "localization", "multilingual"],
+        "keywords": ["translation", "localization", "multilingual", "翻译", "本地化", "多语言"],
+    },
+    {
+        "id": "writing-communication",
+        "label": "写作与沟通",
+        "pattern": r"(?i)写|撰写|润色|改写|编辑|邮件|文案|稿件|发言|演讲|沟通|write|draft|edit|proofread|email|letter|speech|communication",
+        "queries": ["writing", "editing", "communication"],
+        "keywords": ["writing", "editing", "communication", "proofreading", "写作", "沟通", "表达"],
+    },
+    {
+        "id": "ideation",
+        "label": "创意与决策",
+        "pattern": r"(?i)头脑风暴|创意|点子|决策|选择|取舍|比较|对比|方案|利弊|优缺点|评估|brainstorm|ideas?|decision|choose|trade-?off|problem solving|compare",
+        "queries": ["brainstorming", "decision making", "problem solving"],
+        "keywords": ["brainstorming", "decision making", "problem solving", "创意", "决策", "头脑风暴"],
+    },
+    {
+        "id": "summarization",
+        "label": "总结与信息整理",
+        "pattern": r"(?i)总结|摘要|概括|提炼|汇总|读书笔记|summari[sz]e|digest|brief",
+        "queries": ["summarization", "note taking", "research"],
+        "keywords": ["summarization", "note taking", "research", "总结", "摘要", "提炼"],
+    },
+    {
+        "id": "productivity",
+        "label": "通用效率",
+        "pattern": r".*",
+        "queries": ["productivity", "workflow", "task templates"],
+        "keywords": ["productivity", "workflow", "task management", "效率", "工作流"],
+    },
+]
+
+
+def _route_queries(items: list[dict[str, Any]]) -> list[str]:
+    queries: list[str] = []
+    for index in range(4):
+        for item in items:
+            if index < len(item["queries"]):
+                q = item["queries"][index]
+                if q not in queries:
+                    queries.append(q)
+            if len(queries) >= 4:
+                break
+        if len(queries) >= 4:
+            break
+    return queries
+
+
+def _route_keywords(items: list[dict[str, Any]]) -> list[str]:
+    keywords: list[str] = []
+    for item in items:
+        for word in item["keywords"]:
+            if word not in keywords:
+                keywords.append(word)
+    return keywords
+
+
+def route_task(task: str, exploratory: bool = False) -> dict[str, Any]:
     """Classify whether a task merits skill discovery and derive precise queries.
 
     This is a deterministic local heuristic. It never calls the network and never
     includes the raw task text in its output; only categories and generic queries.
+
+    The default (standard) mode is value-driven but conservative. Exploration mode
+    relaxes *whether to search*: concrete tasks outside the usual categories, and
+    how-to/partial matches that could plausibly benefit from a skill, are routed
+    to scouting with generic queries. It never lowers candidate/review gates and
+    still skips greetings, simple arithmetic, basic definitions, pure web lookups
+    and quick recommendation lists that gain nothing from adding a skill.
     """
+    exploratory = exploratory is True
+    mode = "exploratory" if exploratory else "standard"
     raw = " ".join(str(task or "").split()).strip()
     if not raw:
         raise ScoutError("route requires a non-empty task description")
@@ -620,8 +711,10 @@ def route_task(task: str) -> dict[str, Any]:
     canonical = _PTT_ALIAS_RE.sub("ppt", text)
     lower = canonical.casefold()
     has_help = bool(_DIRECT_HELP_RE.search(canonical))
+    creation_request = bool(_CREATION_REQUEST_RE.search(canonical))
 
     matched: list[dict[str, Any]] = []
+    artifact_only: list[dict[str, Any]] = []
     for item in _TASK_ROUTES:
         artifact = re.search(item["artifact"], canonical)
         action = re.search(item["action"], canonical)
@@ -630,6 +723,8 @@ def route_task(task: str) -> dict[str, Any]:
         scope_ok = bool(scope_pattern and re.search(scope_pattern, canonical))
         if strong or (artifact and action and (scope_ok if scope_pattern else True)):
             matched.append(item)
+        elif artifact and not action:
+            artifact_only.append(item)
 
     simple_reason: str | None = None
     simple_signal: str | None = None
@@ -639,119 +734,120 @@ def route_task(task: str) -> dict[str, Any]:
         simple_reason, simple_signal = "这是简单计算或基础问答，直接用通用能力回答即可，不需要技能检索。", "basic_calculation"
     elif _SIMPLE_DEFINITION_RE.match(canonical):
         simple_reason, simple_signal = "这是基础概念/定义类问题，直接回答或普通搜索即可，不需要专门技能。", "definition_question"
-    elif _SIMPLE_RECOMMEND_RE.match(canonical) and not _CREATION_REQUEST_RE.search(canonical):
+    elif _SIMPLE_RECOMMEND_RE.match(canonical) and not creation_request:
         simple_reason, simple_signal = "这是推荐/盘点类简单查询，直接检索或回答即可，不需要临时启用技能。", "simple_recommendation"
     elif _SIMPLE_HOW_RE.match(canonical) and not has_help:
-        simple_reason, simple_signal = "这是“怎么做/如何…”类教程问题，先直接回答；只有明确要求产出交付物时才需要为制作任务启用技能。", "howto_question"
+        simple_reason, simple_signal = "这是“怎么做/如何…”类教程问题；标准模式先直接回答，只有明确要求产出交付物时才为制作任务启用技能。", "howto_question"
 
-    if simple_reason is not None and not matched:
-        return {
+    def make_result(
+        *,
+        needs_skill: bool,
+        decision: str,
+        confidence: str,
+        reason: str,
+        simple_signals: list[str],
+        category_items: list[dict[str, Any]],
+        queries: list[str] | None = None,
+        keywords: list[str] | None = None,
+        general_hint: str | None = None,
+    ) -> dict[str, Any]:
+        result: dict[str, Any] = {
             "schema": ROUTE_SCHEMA,
             "tool_version": VERSION,
-            "needs_skill": False,
-            "decision": "skip",
-            "confidence": "high",
-            "reason": simple_reason,
-            "matched_simple_signals": [simple_signal],
-            "primary_category": None,
-            "categories": [],
-            "keywords": [],
-            "suggested_queries": [],
+            "routing_mode": mode,
+            "exploratory": exploratory,
+            "needs_skill": bool(needs_skill),
+            "decision": decision,
+            "confidence": confidence,
+            "reason": reason,
+            "matched_simple_signals": list(simple_signals),
+            "primary_category": category_items[0]["id"] if category_items else None,
+            "categories": [item["id"] for item in category_items],
+            "keywords": list(keywords) if keywords is not None else _route_keywords(category_items),
+            "suggested_queries": list(queries) if queries is not None else _route_queries(category_items),
             "aliases": aliases,
             "ranking_policy": "eligible first; then combined popularity (downloads), skill-level endorsements (stars/likes), and query coverage",
         }
-    if simple_reason is not None:
-        # A how-to/recommendation phrasing without a concrete request should not
-        # trigger a marketplace scan even if the topic itself is a complex domain.
-        if (
-            (simple_signal == "howto_question" and not has_help)
-            or simple_signal == "simple_recommendation"
-            or (simple_signal == "definition_question" and not _CREATION_REQUEST_RE.search(canonical))
-        ):
-            return {
-                "schema": ROUTE_SCHEMA,
-                "tool_version": VERSION,
-                "needs_skill": False,
-                "decision": "skip",
-                "confidence": "high",
-                "reason": simple_reason,
-                "matched_simple_signals": [simple_signal],
-                "primary_category": None,
-                "categories": [],
-                "keywords": [],
-                "suggested_queries": [],
-                "aliases": aliases,
-                "ranking_policy": "eligible first; then combined popularity (downloads), skill-level endorsements (stars/likes), and query coverage",
-            }
+        if category_items:
+            result["category_labels"] = {item["id"]: item["label"] for item in category_items}
+        if general_hint:
+            result["general_hint"] = general_hint
+        return result
+
+    def skip(reason: str, signals: list[str], confidence: str = "high") -> dict[str, Any]:
+        return make_result(
+            needs_skill=False, decision="skip", confidence=confidence, reason=reason,
+            simple_signals=signals, category_items=[],
+        )
+
+    def scout(items: list[dict[str, Any]], *, confidence: str, reason: str, signals: list[str] | None = None,
+              queries: list[str] | None = None, keywords: list[str] | None = None, hint: str | None = None) -> dict[str, Any]:
+        return make_result(
+            needs_skill=True, decision="scout", confidence=confidence, reason=reason,
+            simple_signals=signals or [], category_items=items, queries=queries, keywords=keywords, general_hint=hint,
+        )
+
+    if simple_reason is not None and simple_signal in ("greeting", "basic_calculation"):
+        return skip(simple_reason, [simple_signal])
+    if simple_reason is not None and simple_signal == "simple_recommendation":
+        return skip(simple_reason, [simple_signal])
+    if simple_reason is not None and simple_signal == "definition_question" and not creation_request:
+        return skip(simple_reason, [simple_signal])
+    if simple_reason is not None and simple_signal == "howto_question":
+        if has_help:
+            # A direct request can still carry concrete value; handled below.
+            pass
+        elif matched:
+            # Slight standard-mode improvement: an explicit how-to about a real
+            # artifact/action (e.g. "如何写PPT") may benefit from a domain skill.
+            pass
+        elif artifact_only and (exploratory or has_help or creation_request):
+            pass
+        elif exploratory and _EXPLORATORY_ACTION_RE.search(canonical) and len(raw) >= 8:
+            pass
+        else:
+            return skip(simple_reason, [simple_signal])
 
     if matched:
-        queries: list[str] = []
-        # Interleave queries from matched categories so a combined task (e.g.
-        # Excel + data analysis) keeps both aspects represented within 4 queries.
-        for index in range(4):
-            for item in matched:
-                if index < len(item["queries"]):
-                    q = item["queries"][index]
-                    if q not in queries:
-                        queries.append(q)
-                if len(queries) >= 4:
-                    break
-            if len(queries) >= 4:
-                break
-        keywords: list[str] = []
-        for item in matched:
-            for word in item["keywords"]:
-                if word not in keywords:
-                    keywords.append(word)
         labels = "、".join(item["label"] for item in matched)
-        return {
-            "schema": ROUTE_SCHEMA,
-            "tool_version": VERSION,
-            "needs_skill": True,
-            "decision": "scout",
-            "confidence": "high",
-            "reason": f"任务涉及{labels}的制作或处理，合适技能可能提升交付质量；先检查已装技能，再按建议关键词检索市场。",
-            "matched_simple_signals": [],
-            "primary_category": matched[0]["id"],
-            "categories": [item["id"] for item in matched],
-            "category_labels": {item["id"]: item["label"] for item in matched},
-            "keywords": keywords,
-            "suggested_queries": queries,
-            "aliases": aliases,
-            "ranking_policy": "eligible first; then combined popularity (downloads), skill-level endorsements (stars/likes), and query coverage",
-        }
+        reason = f"任务涉及{labels}的制作或处理，合适技能可能提升交付质量；先检查已装技能，再按建议关键词检索市场。"
+        if exploratory:
+            reason = "探索模式：" + reason
+        return scout(matched, confidence="high", reason=reason)
 
     if _SIMPLE_LOOKUP_RE.search(canonical):
-        return {
-            "schema": ROUTE_SCHEMA,
-            "tool_version": VERSION,
-            "needs_skill": False,
-            "decision": "skip",
-            "confidence": "high",
-            "reason": "这看起来是一次可直接完成的查询/网页搜索，直接用常规能力即可，不需要检索或临时启用技能。",
-            "matched_simple_signals": ["simple_web_lookup"],
-            "primary_category": None,
-            "categories": [],
-            "keywords": [],
-            "suggested_queries": [],
-            "aliases": aliases,
-            "ranking_policy": "eligible first; then combined popularity (downloads), skill-level endorsements (stars/likes), and query coverage",
-        }
-    return {
-        "schema": ROUTE_SCHEMA,
-        "tool_version": VERSION,
-        "needs_skill": False,
-        "decision": "skip",
-        "confidence": "medium",
-        "reason": "未发现明确需要专门技能的高价值交付物或复杂操作；直接完成即可，不要为简单任务搜索或临时启用技能。",
-        "matched_simple_signals": ["no_complex_task_signal"],
-        "primary_category": None,
-        "categories": [],
-        "keywords": [],
-        "suggested_queries": [],
-        "aliases": aliases,
-        "ranking_policy": "eligible first; then combined popularity (downloads), skill-level endorsements (stars/likes), and query coverage",
-    }
+        return skip(
+            "这看起来是一次可直接完成的查询/网页搜索，直接用常规能力即可，不需要检索或临时启用技能。",
+            ["simple_web_lookup"],
+        )
+
+    if artifact_only:
+        if exploratory or has_help or creation_request:
+            labels = "、".join(item["label"] for item in artifact_only)
+            reason = f"任务涉及{labels}，合适技能可能提升处理结果；先检查已装技能，再按建议关键词检索市场。"
+            if exploratory:
+                reason = "探索模式：" + reason
+            return scout(artifact_only, confidence="medium", reason=reason)
+
+    if exploratory and len(raw) >= 8 and _EXPLORATORY_ACTION_RE.search(canonical):
+        hint = next((item for item in _GENERAL_QUERY_HINTS if re.search(item["pattern"], canonical, re.I)), None)
+        if hint is not None:
+            pseudo = [{"id": hint["id"], "label": hint["label"], "queries": hint["queries"], "keywords": hint["keywords"]}]
+            reason = (
+                f"探索模式：任务可能属于“{hint['label']}”类，存在借助技能改善结果的可能；"
+                "先检查已装技能，再按建议关键词检索市场；如果没有明显增益就不要启用技能。"
+            )
+            return scout(pseudo, confidence="medium", reason=reason, hint=hint["id"])
+
+    if exploratory:
+        return skip(
+            "探索模式下仍未发现可受益的技能场景；直接完成即可，不要为无关任务搜索或临时启用技能。",
+            ["no_beneficial_signal"], confidence="medium",
+        )
+    return skip(
+        "未发现明确需要专门技能的高价值交付物或复杂操作；直接完成即可，不要为简单任务搜索或临时启用技能。",
+        ["no_complex_task_signal"], confidence="medium",
+    )
 
 
 def _rank_search_result(candidate: dict[str, Any], query_count: int) -> dict[str, Any]:
@@ -2577,6 +2673,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     pr = sub.add_parser("route", help="Classify whether a task needs a skill and derive normalized search queries (local only)")
     pr.add_argument("task", help="user task text to classify locally; never sent to any network service")
+    pr.add_argument("--exploratory-mode", action="store_true", help="use the relaxed value-first trigger mode; still skips no-benefit tasks and never relaxes audit/review gates")
     pr.add_argument("--json", action="store_true")
 
     pa = sub.add_parser("inspect", help="Download into quarantine and statically audit a marketplace target")
@@ -2647,7 +2744,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(_format_search_text(data))
             return 0
         if args.command == "route":
-            data = route_task(args.task)
+            env_mode = str(os.environ.get("SKILL_SCOUT_EXPLORATORY_MODE", "")).strip().casefold() in ("1", "true", "yes", "on")
+            data = route_task(args.task, exploratory=args.exploratory_mode or env_mode)
             if args.json:
                 _print_json(data)
             else:
