@@ -668,8 +668,13 @@ test("manifest, locales, icon, and bundled files are complete and self-contained
   assert.match(clientSource, /TURN_SKILLS_CHANNEL/);
   assert.match(clientSource, /prefers-reduced-motion/);
   assert.match(clientSource, /@keyframes dsc-hero-glow/);
-  assert.match(clientSource, /dsc-history-workspace/);
-  assert.match(clientSource, /historyWorkspaceFilterAria/);
+  assert.match(clientSource, /dsc-history-title-wrap/);
+  assert.match(clientSource, /dsc-history-tooltip/);
+  assert.match(clientSource, /dsc-history-breadcrumb/);
+  assert.match(clientSource, /dsc-folder-row/);
+  assert.match(clientSource, /LongStayConfirmDialog/);
+  assert.match(clientSource, /dsc-modal-backdrop/);
+  assert.equal(clientSource.includes("dsc-history-filter"), false);
   assert.match(clientSource, /\.dsc-button-primary\s*\{[^}]*color: var\(--dsw-alias-label-primary/);
   assert.match(clientSource, /box-shadow: inset 0 -3px 0 0 var\(--dsw-alias-brand-primary/);
   assert.equal(clientSource.includes("color: var(--dsw-alias-bg-base"), false);

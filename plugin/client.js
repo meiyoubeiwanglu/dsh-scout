@@ -4,7 +4,7 @@ window.__ModuleLoader__.load({
     const React = require("react");
     const h = React.createElement;
 
-    const PLUGIN_VERSION = "1.7.0";
+    const PLUGIN_VERSION = "1.7.1";
     const SECTION_ID = "skill-scout";
     const TURN_SKILLS_CHANNEL = "/dsh-skill-scout-turn-skills";
     const RECOMMENDED = Object.freeze({ minDownloads: 1000, minStars: 20 });
@@ -65,6 +65,15 @@ window.__ModuleLoader__.load({
         longStayHint: "开启后，代理会判断长流程专业任务是否需要跨回合反复使用，并可将临时技能设为长驻留；也可在回合栏或简介页手动切换。关闭后不再允许设为长驻留。",
         longStayOn: "已开启",
         longStayOff: "已关闭",
+        longStayConfirmTitle: "开启长驻留模式？",
+        longStayRiskTitle: "开启前请确认你了解这些风险",
+        longStayConfirmLead: "开启后，临时技能可在同一会话的多个回合持续使用，直到你恢复单次、清理，或会话空闲超过长驻留兜底时间。",
+        longStayRiskDuration: "暴露时间更长：单次临时默认约 5 分钟后自动回收；长驻留默认空闲 24 小时才回收。若复核漏掉提示注入或逻辑后门，影响会持续更久。",
+        longStayRiskIntegrity: "隔离文件在激活后不会每回合重新校验哈希；保留越久，本地文件被同用户权限进程改动后的影响时间越长。",
+        longStayRiskBoundary: "不会安装或注册到技能目录，也不会获得额外权限；它仍是隔离区中的临时参考流程，是否可信取决于市场口碑、静态审计与逐文件复核。",
+        longStayConfirmNote: "建议只在确实需要多轮复用同一专业技能的流程中开启，并在任务完成后恢复单次或清理。",
+        longStayCancel: "保持关闭",
+        longStayConfirm: "我已了解风险，开启",
         ttlShortLabel: "单次临时保留时间",
         ttlShortHint: "单次任务结束后先保留，方便改为长驻留；会话空闲且该技能没有任何活跃引用时，超过此时间自动清理。范围 1–60 分钟，默认 5。",
         ttlLongLabel: "长驻留兜底时间",
@@ -118,11 +127,13 @@ window.__ModuleLoader__.load({
         workspaceBack: "返回对话",
         workspaceRefresh: "刷新",
         historyTitle: "临时技能调用历史",
-        historyMeta: "按工作区与会话分组 · 本机记录 · 最多 200 条",
-        historyHint: "历史来自本机临时技能激活记录，按工作区和会话分组。遇到相同或相似任务时，可按技能、来源、简介、会话或工作区搜索，再打开简介复用已审计的技能。",
+        historyHelp: "按「工作区 → 会话 → 技能记录」逐级浏览。历史来自本机临时技能激活记录，最多 200 条；仅包含技能元数据与工作区/会话标签，不包含原始任务文本。搜索会跨全部工作区查找；打开简介复用技能前仍会重新走审计与激活流程。",
+        historyHelpAria: "临时技能调用历史说明",
         historySearchPlaceholder: "搜索技能、来源、简介、会话或工作区…",
         historySearchAria: "搜索临时技能调用历史",
-        historyCount: "显示 {shown} / {total} 条",
+        historyCountAll: "共 {count} 条记录",
+        historyCountSearch: "找到 {count} 条记录",
+        historyLoading: "正在读取调用历史…",
         historyEmpty: "还没有临时技能调用记录。",
         historyNoMatch: "没有匹配的临时技能记录。",
         historyLoadError: "读取调用历史失败，稍后重试。",
@@ -133,12 +144,17 @@ window.__ModuleLoader__.load({
         historyOpenHint: "打开这条技能的简介",
         historyRefresh: "刷新历史",
         historySource: "来源",
-        historyWorkspaceFilterAria: "按工作区筛选临时技能历史",
-        historyAllWorkspaces: "全部工作区",
         historyUnassignedWorkspace: "未归属工作区",
         historySessionFallback: "会话 {id}",
         historyUnknownSession: "未知会话",
         historyWorkspacePathAria: "工作区路径",
+        historyWorkspaceFolderMeta: "{sessions} 个会话 · {records} 条记录",
+        historySessionFolderMeta: "{records} 条记录",
+        historySessionActiveMeta: "{active} 条使用中",
+        historyBreadcrumbAria: "历史浏览路径",
+        historyBreadcrumbRoot: "全部工作区",
+        historyFolderAria: "打开文件夹：{name}",
+        historySearchContext: "搜索结果 · 全部工作区",
       },
       en: {
         sectionTitle: "Skill Scout",
@@ -184,6 +200,15 @@ window.__ModuleLoader__.load({
         longStayHint: "When enabled, the agent may keep a temporary skill for a long-horizon professional task that genuinely spans multiple turns, and you can toggle it from the session bar or details page. When disabled, long-stay cannot be enabled.",
         longStayOn: "On",
         longStayOff: "Off",
+        longStayConfirmTitle: "Turn on long-stay mode?",
+        longStayRiskTitle: "Confirm that you understand the risks",
+        longStayConfirmLead: "When enabled, a temporary skill can stay usable for multiple turns in the same session until you switch it back, clean it up, or the session stays idle past the long-stay timeout.",
+        longStayRiskDuration: "Longer exposure: a single-task skill is normally reclaimed after about 5 idle minutes, while long-stay defaults to 24 idle hours. If review missed prompt injection or a logic backdoor, its influence lasts much longer.",
+        longStayRiskIntegrity: "Quarantined files are not re-hashed on every turn after activation; the longer retention lasts, the longer a same-user local modification could influence later turns.",
+        longStayRiskBoundary: "It is still never installed or registered and gains no extra permissions. It remains a temporary reference from quarantine; trust still depends on marketplace reputation, static audit, and file-by-file review.",
+        longStayConfirmNote: "Enable it only for workflows that genuinely reuse the same professional skill across multiple turns, and restore single-use or clean up when the task is done.",
+        longStayCancel: "Keep it off",
+        longStayConfirm: "I understand the risks; enable",
         ttlShortLabel: "Single-task retention",
         ttlShortHint: "Kept after a single task ends so it can be promoted to long-stay; cleaned after this many idle minutes once no active reference remains. Range 1–60; default 5.",
         ttlLongLabel: "Long-stay idle fallback",
@@ -237,11 +262,13 @@ window.__ModuleLoader__.load({
         workspaceBack: "Back to conversation",
         workspaceRefresh: "Refresh",
         historyTitle: "Temporary skill history",
-        historyMeta: "Grouped by workspace & session · stored locally · up to 200 records",
-        historyHint: "History comes from temporary activations on this machine and is grouped by workspace and session. When a similar task returns, search by skill, source, description, session or workspace and open the details to reuse an already audited skill.",
+        historyHelp: "Browse local temporary skill records as Workspace → Session → skill record. History keeps up to 200 entries and includes only skill metadata plus workspace/session labels—never raw task text. Search looks across all workspaces; opening a skill for reuse still goes through audit and activation again.",
+        historyHelpAria: "About temporary skill history",
         historySearchPlaceholder: "Search skill, source, description, session or workspace…",
         historySearchAria: "Search temporary skill history",
-        historyCount: "Showing {shown} / {total}",
+        historyCountAll: "{count} records",
+        historyCountSearch: "{count} matches",
+        historyLoading: "Reading history…",
         historyEmpty: "No temporary skill activations have been recorded yet.",
         historyNoMatch: "No temporary skill records match this search.",
         historyLoadError: "Could not read activation history. Try again later.",
@@ -252,12 +279,17 @@ window.__ModuleLoader__.load({
         historyOpenHint: "Open this skill's details",
         historyRefresh: "Refresh history",
         historySource: "Source",
-        historyWorkspaceFilterAria: "Filter temporary skill history by workspace",
-        historyAllWorkspaces: "All workspaces",
         historyUnassignedWorkspace: "No workspace",
         historySessionFallback: "Session {id}",
         historyUnknownSession: "Unknown session",
         historyWorkspacePathAria: "Workspace path",
+        historyWorkspaceFolderMeta: "{sessions} sessions · {records} records",
+        historySessionFolderMeta: "{records} records",
+        historySessionActiveMeta: "{active} in use",
+        historyBreadcrumbAria: "History path",
+        historyBreadcrumbRoot: "All workspaces",
+        historyFolderAria: "Open folder: {name}",
+        historySearchContext: "Search results · all workspaces",
       },
     };
 
@@ -545,17 +577,43 @@ window.__ModuleLoader__.load({
       .dsc-switch input:focus-visible + .dsc-switch-track { outline: 2px solid var(--dsw-alias-brand-primary, currentColor); outline-offset: 2px; }
       .dsc-switch input:disabled + .dsc-switch-track { opacity: .48; cursor: not-allowed; }
       .dsc-ttl-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .dsc-history-body { display: grid; gap: 12px; padding: 16px 20px 20px; }
+      .dsc-history { position: relative; overflow: visible; }
+      .dsc-history .dsc-panel-head { position: relative; overflow: visible; z-index: 5; }
+      .dsc-history-title-wrap { position: relative; display: inline-flex; align-items: center; gap: 7px; margin: -2px -4px; padding: 2px 4px; border-radius: 6px; cursor: help; outline: none; }
+      .dsc-history-title-wrap:focus-visible { box-shadow: 0 0 0 2px var(--dsw-alias-brand-primary, currentColor); }
+      .dsc-tip-mark { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 15px; height: 15px; border: 1px solid var(--dsc-strong-line); border-radius: 50%; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 10px; line-height: 1; font-weight: 600; color: var(--dsc-muted); transition: color .18s ease, border-color .18s ease, background .18s ease; }
+      .dsc-history-title-wrap:hover .dsc-tip-mark, .dsc-history-title-wrap:focus-within .dsc-tip-mark { color: var(--dsw-alias-brand-primary, currentColor); border-color: var(--dsw-alias-brand-primary, currentColor); background: color-mix(in srgb, var(--dsw-alias-brand-primary, #d99a2b) 13%, transparent); }
+      .dsc-history-tooltip { position: absolute; left: 0; top: calc(100% + 10px); z-index: 30; width: min(520px, calc(100vw - 84px)); padding: 12px 14px; border: 1px solid var(--dsc-strong-line); border-radius: 12px; background: var(--dsw-alias-bg-overlay, var(--dsw-alias-bg-base, #1f1f1f)); color: var(--dsc-text); box-shadow: 0 14px 36px rgba(0, 0, 0, .34); font-size: 12px; font-weight: 400; line-height: 1.7; letter-spacing: 0; white-space: normal; text-align: left; opacity: 0; visibility: hidden; transform: translateY(-4px); transition: opacity .18s ease, transform .18s ease, visibility .18s ease; pointer-events: none; }
+      .dsc-history-title-wrap:hover .dsc-history-tooltip, .dsc-history-title-wrap:focus-within .dsc-history-tooltip { opacity: 1; visibility: visible; transform: none; }
+      .dsc-history-body { display: grid; gap: 10px; padding: 16px 20px 20px; }
       .dsc-history-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-      .dsc-history-search { flex: 1 1 220px; min-width: 0; height: 38px; padding: 0 12px; border: 1px solid var(--dsc-strong-line); border-radius: 10px; background: var(--dsw-alias-bg-base, transparent); color: var(--dsc-text); font-size: 12px; outline: none; }
-      .dsc-history-search:focus-visible { border-color: var(--dsw-alias-brand-primary, currentColor); box-shadow: 0 0 0 1px var(--dsw-alias-brand-primary, currentColor); }
+      .dsc-history-search { flex: 1 1 220px; min-width: 0; height: 38px; padding: 0 12px; border: 1px solid var(--dsc-strong-line); border-radius: 10px; background: var(--dsw-alias-bg-base, transparent); color: var(--dsc-text); font-size: 12px; outline: none; transition: border-color .18s ease, box-shadow .18s ease; }
+      .dsc-history-search:focus-visible { border-color: var(--dsw-alias-brand-primary, currentColor); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-brand-primary, #d99a2b) 22%, transparent); }
       .dsc-history-count { font-size: 11px; color: var(--dsc-muted); white-space: nowrap; }
+      .dsc-history-breadcrumb { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; min-width: 0; font-size: 11px; line-height: 1.5; color: var(--dsc-muted); }
+      .dsc-history-crumb { max-width: min(100%, 340px); padding: 3px 7px; border: 0; border-radius: 6px; background: transparent; color: inherit; cursor: pointer; font: inherit; line-height: 1.45; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: background .16s ease, color .16s ease; }
+      .dsc-history-crumb:hover { color: var(--dsc-text); background: var(--dsw-alias-bg-layer-2, transparent); }
+      .dsc-history-crumb[aria-current="page"] { color: var(--dsc-text); font-weight: 600; cursor: default; }
+      .dsc-history-crumb[aria-current="page"]:hover { background: transparent; }
+      .dsc-history-crumb-sep { flex: none; opacity: .45; user-select: none; }
+      .dsc-folder-list { display: grid; gap: 6px; }
+      .dsc-folder-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 11px; width: 100%; padding: 11px 12px; border: 1px solid var(--dsc-line); border-radius: 12px; background: transparent; color: inherit; text-align: left; cursor: pointer; font: inherit; transition: background .18s ease, border-color .18s ease, transform .18s ease; }
+      .dsc-folder-row:hover, .dsc-folder-row:focus-visible { background: var(--dsw-alias-bg-layer-2, transparent); border-color: var(--dsc-strong-line); outline: none; transform: translateX(3px); }
+      .dsc-folder-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 33px; height: 33px; border: 1px solid color-mix(in srgb, var(--dsw-alias-brand-primary, #d99a2b) 30%, transparent); border-radius: 9px; background: color-mix(in srgb, var(--dsw-alias-brand-primary, #d99a2b) 11%, transparent); color: var(--dsw-alias-brand-primary, currentColor); }
+      .dsc-folder-main { display: grid; gap: 2px; min-width: 0; }
+      .dsc-folder-title { font-size: 12.5px; line-height: 1.45; font-weight: 600; color: var(--dsc-text); overflow-wrap: anywhere; }
+      .dsc-folder-sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 10px; color: var(--dsc-muted); }
+      .dsc-folder-meta { display: grid; justify-items: end; gap: 2px; font-size: 10.5px; line-height: 1.5; color: var(--dsc-muted); text-align: right; white-space: nowrap; }
+      .dsc-folder-meta strong { font-size: 10.5px; font-weight: 600; color: var(--dsc-text); }
+      .dsc-folder-active { color: var(--dsw-alias-state-success-primary, currentColor); font-size: 10px; }
+      .dsc-folder-chevron { display: inline-flex; color: var(--dsc-muted); opacity: .72; transition: transform .18s ease, opacity .18s ease, color .18s ease; }
+      .dsc-folder-row:hover .dsc-folder-chevron, .dsc-folder-row:focus-visible .dsc-folder-chevron { transform: translateX(2px); opacity: 1; color: var(--dsw-alias-brand-primary, currentColor); }
       .dsc-history-list { display: grid; gap: 6px; }
-      .dsc-history-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 10px; width: 100%; padding: 10px 12px; border: 1px solid var(--dsc-line); border-radius: 10px; background: transparent; color: inherit; text-align: left; cursor: pointer; font: inherit; }
-      .dsc-history-row { transition: background .18s ease, border-color .18s ease, transform .18s ease; }
+      .dsc-history-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 10px; width: 100%; padding: 10px 12px; border: 1px solid var(--dsc-line); border-radius: 10px; background: transparent; color: inherit; text-align: left; cursor: pointer; font: inherit; transition: background .18s ease, border-color .18s ease, transform .18s ease; }
       .dsc-history-row:hover, .dsc-history-row:focus-visible { background: var(--dsw-alias-bg-layer-2, transparent); border-color: var(--dsc-strong-line); outline: none; transform: translateX(2px); }
       .dsc-history-main { display: grid; gap: 3px; min-width: 0; }
       .dsc-history-name { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; }
+      .dsc-history-context { display: block; font-size: 10.5px; line-height: 1.5; color: var(--dsc-muted); overflow-wrap: anywhere; }
       .dsc-history-target { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 10px; color: var(--dsc-muted); }
       .dsc-history-desc { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 11px; line-height: 1.55; color: var(--dsc-muted); }
       .dsc-history-side { display: grid; justify-items: end; gap: 4px; font-size: 10px; color: var(--dsc-muted); white-space: nowrap; }
@@ -563,13 +621,31 @@ window.__ModuleLoader__.load({
       .dsc-history-badge[data-tone="active"] { color: var(--dsw-alias-state-success-primary, currentColor); }
       .dsc-history-badge[data-tone="resident"] { color: var(--dsw-alias-brand-primary, currentColor); }
       .dsc-history-empty { margin: 0; padding: 14px 4px; font-size: 12px; color: var(--dsc-muted); }
-      .dsc-history-filter { height: 38px; max-width: 180px; padding: 0 10px; border: 1px solid var(--dsc-strong-line); border-radius: 10px; background: var(--dsw-alias-bg-base, transparent); color: var(--dsc-text); font: inherit; font-size: 12px; outline: none; }
-      .dsc-history-filter:focus-visible { border-color: var(--dsw-alias-brand-primary, currentColor); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-brand-primary, #d99a2b) 24%, transparent); }
-      .dsc-history-group { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--dsc-line); border-radius: 12px; background: color-mix(in srgb, var(--dsw-alias-bg-base, transparent) 42%, transparent); }
-      .dsc-history-workspace { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 10px; margin: 0; font-size: 12px; font-weight: 650; line-height: 1.45; color: var(--dsc-text); }
-      .dsc-history-workspace-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 10px; font-weight: 400; color: var(--dsc-muted); }
-      .dsc-history-session { display: grid; gap: 6px; }
-      .dsc-history-session-label { margin: 0; font-size: 11px; font-weight: 550; line-height: 1.45; color: var(--dsc-muted); overflow-wrap: anywhere; }
+      .dsc-modal-backdrop {
+        --dsc-line: var(--dsw-alias-border-l1, rgba(128, 128, 128, .28));
+        --dsc-strong-line: var(--dsw-alias-border-l2, rgba(128, 128, 128, .42));
+        --dsc-text: var(--dsw-alias-label-primary, inherit);
+        --dsc-muted: var(--dsw-alias-label-secondary, inherit);
+        --dsc-faint: var(--dsw-alias-label-secondary, inherit);
+        position: fixed; inset: 0; z-index: 2147483100; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(0, 0, 0, .48); backdrop-filter: blur(3px);
+      }
+      .dsc-modal { width: min(580px, 100%); max-height: min(84vh, 720px); overflow: auto; display: grid; gap: 14px; padding: 22px; border: 1px solid var(--dsc-strong-line); border-radius: 18px; background: var(--dsw-alias-bg-overlay, var(--dsw-alias-bg-base, #1f1f1f)); color: var(--dsc-text); box-shadow: 0 24px 80px rgba(0, 0, 0, .48); font-family: inherit; font-size: 13px; line-height: 1.6; }
+      .dsc-modal *, .dsc-modal *::before, .dsc-modal *::after { box-sizing: border-box; }
+      .dsc-modal button { font: inherit; }
+      .dsc-modal-head { display: flex; align-items: flex-start; gap: 12px; }
+      .dsc-modal-mark { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border: 1px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary, #fbbf24) 50%, transparent); border-radius: 10px; background: color-mix(in srgb, var(--dsw-alias-state-warn-primary, #fbbf24) 14%, transparent); color: var(--dsw-alias-state-warn-primary, #fbbf24); font-size: 18px; font-weight: 700; line-height: 1; }
+      .dsc-modal-head-copy { display: grid; gap: 4px; min-width: 0; }
+      .dsc-modal-title { margin: 0; font-size: 17px; line-height: 1.3; font-weight: 650; color: var(--dsc-text); }
+      .dsc-modal-lead { margin: 0; font-size: 12px; line-height: 1.65; color: var(--dsc-muted); }
+      .dsc-modal-risk-title { margin: 0; font-size: 11px; font-weight: 650; letter-spacing: .04em; color: var(--dsc-text); }
+      .dsc-modal-risks { margin: 0; padding: 0; display: grid; gap: 8px; list-style: none; }
+      .dsc-modal-risks li { position: relative; margin: 0; padding: 10px 12px 10px 30px; border: 1px solid var(--dsc-line); border-radius: 10px; background: color-mix(in srgb, var(--dsw-alias-bg-layer-2, transparent) 62%, transparent); font-size: 12px; line-height: 1.65; color: var(--dsc-text); }
+      .dsc-modal-risks li::before { content: "!"; position: absolute; left: 12px; top: 11px; display: inline-flex; align-items: center; justify-content: center; width: 13px; height: 13px; border: 1px solid currentColor; border-radius: 50%; color: var(--dsw-alias-state-warn-primary, #fbbf24); font-size: 9px; line-height: 1; font-weight: 700; }
+      .dsc-modal-note { margin: 0; padding: 10px 12px; border-left: 2px solid var(--dsw-alias-brand-primary, currentColor); border-radius: 0 8px 8px 0; background: color-mix(in srgb, var(--dsw-alias-brand-primary, #d99a2b) 8%, transparent); font-size: 11.5px; line-height: 1.65; color: var(--dsc-muted); }
+      .dsc-modal-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 9px; }
+      .dsc-modal-actions .dsc-button { min-height: 42px; }
+      .dsc-modal-confirm { border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary, #fbbf24) 55%, transparent); box-shadow: inset 0 -3px 0 0 color-mix(in srgb, var(--dsw-alias-state-warn-primary, #fbbf24) 70%, transparent); }
+      .dsc-modal-confirm:hover:not(:disabled) { background: color-mix(in srgb, var(--dsw-alias-state-warn-primary, #fbbf24) 10%, transparent); }
       @media (prefers-reduced-motion: no-preference) {
         .dsc-root > * { animation: dsc-rise .34s cubic-bezier(.16, 1, .3, 1) both; }
         .dsc-root > *:nth-child(2) { animation-delay: 55ms; }
@@ -583,6 +659,12 @@ window.__ModuleLoader__.load({
         .dsc-feedback[data-tone="success"] { animation: dsc-rise .24s cubic-bezier(.16, 1, .3, 1) both; }
         .dsc-button-primary::after { content: ""; position: absolute; top: 0; bottom: 0; left: -75%; width: 45%; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .24), transparent); transform: skewX(-18deg); opacity: 0; pointer-events: none; }
         .dsc-button-primary:hover:not(:disabled)::after { opacity: 1; animation: dsc-sheen 1.1s ease-out; }
+        .dsc-modal-backdrop { animation: dsc-fade-in .18s ease both; }
+        .dsc-modal { animation: dsc-modal-in .24s cubic-bezier(.16, 1, .3, 1) both; }
+        .dsc-folder-row { animation: dsc-rise .24s cubic-bezier(.16, 1, .3, 1) both; }
+        .dsc-folder-row:nth-child(2) { animation-delay: 35ms; }
+        .dsc-folder-row:nth-child(3) { animation-delay: 70ms; }
+        .dsc-folder-row:nth-child(4) { animation-delay: 105ms; }
         .dsc-skeleton { animation: dsc-spin .9s linear infinite; }
       }
       @keyframes dsc-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
@@ -592,6 +674,8 @@ window.__ModuleLoader__.load({
       @keyframes dsc-live-pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--dsw-alias-state-success-primary, #34d399) 55%, transparent); } 70%, 100% { box-shadow: 0 0 0 5px transparent; } }
       @keyframes dsc-breathe { 0%, 100% { opacity: 1; } 50% { opacity: .62; } }
       @keyframes dsc-sheen { from { left: -75%; } to { left: 130%; } }
+      @keyframes dsc-fade-in { from { opacity: 0; } to { opacity: 1; } }
+      @keyframes dsc-modal-in { from { opacity: 0; transform: translateY(10px) scale(.985); } to { opacity: 1; transform: none; } }
       @media (max-width: 640px) {
         .dsc-hero { grid-template-columns: 1fr; padding: 20px 18px 18px 22px; gap: 16px; }
         .dsc-version { justify-self: start; min-width: 106px; }
@@ -601,6 +685,11 @@ window.__ModuleLoader__.load({
         .dsc-field { padding: 17px 16px; }
         .dsc-panel-head { padding: 12px 16px; align-items: flex-start; }
         .dsc-preview { margin: 0 16px 14px; }
+        .dsc-modal-backdrop { padding: 14px; }
+        .dsc-modal { padding: 18px; }
+        .dsc-folder-meta { display: none; }
+        .dsc-folder-row { grid-template-columns: auto minmax(0, 1fr) auto; }
+        .dsc-history-crumb { max-width: 180px; }
         .dsc-footer { padding: 16px; }
         .dsc-actions { justify-content: stretch; }
         .dsc-button { flex: 1 1 auto; }
@@ -1406,16 +1495,103 @@ window.__ModuleLoader__.load({
       return h("span", { "aria-hidden": "true", style: { display: "inline-flex", alignItems: "center", justifyContent: "center", width: size + "px", height: size + "px" } }, mark(size));
     }
 
+    const historyView = { workspaceKey: "", sessionKey: "", query: "" };
+
+    function folderGlyph(size = 18) {
+      const s = typeof size === "number" && size > 0 ? size : 18;
+      const path = "M3.2 7.3A2.3 2.3 0 0 1 5.5 5h3.7c.6 0 1.2.24 1.63.67L12 6.8h6.5A2.3 2.3 0 0 1 20.8 9.1v7.6a2.3 2.3 0 0 1-2.3 2.3H5.5a2.3 2.3 0 0 1-2.3-2.3z";
+      return h("svg", { width: s, height: s, viewBox: "0 0 24 24", fill: "none", "aria-hidden": "true", style: { display: "block", flex: "none" } },
+        h("path", { d: path, fill: "currentColor", opacity: .16 }),
+        h("path", { d: path, stroke: "currentColor", strokeWidth: 1.55, strokeLinejoin: "round" }),
+      );
+    }
+
+    function chevronGlyph(size = 14) {
+      const s = typeof size === "number" && size > 0 ? size : 14;
+      return h("svg", { width: s, height: s, viewBox: "0 0 24 24", fill: "none", "aria-hidden": "true", style: { display: "block", flex: "none" } },
+        h("path", { d: "M9 6l6 6-6 6", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round" }),
+      );
+    }
+
+    function LongStayConfirmDialog(props) {
+      const dictionary = props.dictionary;
+      React.useEffect(() => {
+        const onKey = (event) => {
+          if (event.key === "Escape") props.onCancel();
+        };
+        if (typeof window !== "undefined" && typeof window.addEventListener === "function") window.addEventListener("keydown", onKey);
+        return () => {
+          if (typeof window !== "undefined" && typeof window.removeEventListener === "function") window.removeEventListener("keydown", onKey);
+        };
+      }, [props.onCancel]);
+      const content = h("div", {
+        className: "dsc-modal-backdrop",
+        role: "presentation",
+        onMouseDown: (event) => { if (event.target === event.currentTarget) props.onCancel(); },
+      },
+        h("div", {
+          className: "dsc-modal",
+          role: "dialog",
+          "aria-modal": "true",
+          "aria-labelledby": "dsc-long-stay-dialog-title",
+          "aria-describedby": "dsc-long-stay-dialog-lead",
+        },
+          h("div", { className: "dsc-modal-head" },
+            h("span", { className: "dsc-modal-mark", "aria-hidden": "true" }, "!"),
+            h("div", { className: "dsc-modal-head-copy" },
+              h("h3", { className: "dsc-modal-title", id: "dsc-long-stay-dialog-title" }, dictionary.longStayConfirmTitle),
+              h("p", { className: "dsc-modal-lead", id: "dsc-long-stay-dialog-lead" }, dictionary.longStayConfirmLead),
+            ),
+          ),
+          h("p", { className: "dsc-modal-risk-title" }, dictionary.longStayRiskTitle),
+          h("ul", { className: "dsc-modal-risks" },
+            h("li", null, dictionary.longStayRiskDuration),
+            h("li", null, dictionary.longStayRiskIntegrity),
+            h("li", null, dictionary.longStayRiskBoundary),
+          ),
+          h("p", { className: "dsc-modal-note" }, dictionary.longStayConfirmNote),
+          h("div", { className: "dsc-modal-actions" },
+            h("button", { type: "button", className: "dsc-button", autoFocus: true, onClick: props.onCancel }, dictionary.longStayCancel),
+            h("button", { type: "button", className: "dsc-button dsc-modal-confirm", onClick: props.onConfirm }, dictionary.longStayConfirm),
+          ),
+        ),
+      );
+      return ReactDOM && typeof document !== "undefined" && typeof ReactDOM.createPortal === "function"
+        ? ReactDOM.createPortal(content, document.body)
+        : content;
+    }
+
     function SkillHistoryPanel(props) {
       const lang = useLanguage(props.locale);
       const dictionary = COPY[lang] || COPY.en;
       const [items, setItems] = React.useState([]);
       const [loading, setLoading] = React.useState(true);
       const [error, setError] = React.useState(false);
-      const [query, setQuery] = React.useState("");
-      const [workspaceFilter, setWorkspaceFilter] = React.useState("all");
+      const [query, setQueryState] = React.useState(historyView.query || "");
+      const [workspaceKey, setWorkspaceKeyState] = React.useState(historyView.workspaceKey || "");
+      const [sessionKey, setSessionKeyState] = React.useState(historyView.sessionKey || "");
       const [settings, setSettings] = React.useState(DEFAULT_LIFECYCLE);
       const revision = React.useSyncExternalStore(subscribeTailEvents, getTailRevision, getTailRevision);
+      const setQuery = (value) => {
+        historyView.query = value;
+        setQueryState(value);
+      };
+      const openWorkspace = (key) => {
+        historyView.workspaceKey = key;
+        historyView.sessionKey = "";
+        setWorkspaceKeyState(key);
+        setSessionKeyState("");
+      };
+      const openSession = (key) => {
+        historyView.sessionKey = key;
+        setSessionKeyState(key);
+      };
+      const goToWorkspaces = () => {
+        historyView.workspaceKey = "";
+        historyView.sessionKey = "";
+        setWorkspaceKeyState("");
+        setSessionKeyState("");
+      };
       React.useEffect(() => {
         let cancelled = false;
         setLoading(true);
@@ -1445,9 +1621,9 @@ window.__ModuleLoader__.load({
         return () => window.clearTimeout(id);
       }, [items, settings.longStayEnabled, settings.tempTtlMinutes, settings.longStayTtlMinutes]);
 
-      const workspaceKey = (item) => (typeof item.workspace_id === "string" && item.workspace_id) || "unassigned";
+      const workspaceKeyOf = (item) => (typeof item.workspace_id === "string" && item.workspace_id) || "unassigned";
       const workspaceTitle = (item) => {
-        const key = workspaceKey(item);
+        const key = workspaceKeyOf(item);
         if (key === "unassigned" || key.startsWith("cwd:")) return dictionary.historyUnassignedWorkspace;
         return item.workspace_title || dictionary.historyUnassignedWorkspace;
       };
@@ -1464,45 +1640,49 @@ window.__ModuleLoader__.load({
 
       const workspaces = [];
       for (const item of items) {
-        const key = workspaceKey(item);
-        if (!workspaces.some((entry) => entry.key === key)) {
-          workspaces.push({ key, title: workspaceTitle(item) });
+        const key = workspaceKeyOf(item);
+        let workspace = workspaces.find((entry) => entry.key === key);
+        if (!workspace) {
+          workspace = { key, title: workspaceTitle(item), path: item.workspace_path || "", sessions: [] };
+          workspaces.push(workspace);
         }
-      }
-      const effectiveFilter = workspaceFilter === "all" || workspaces.some((entry) => entry.key === workspaceFilter) ? workspaceFilter : "all";
-      const normalizedQuery = query.trim().toLowerCase();
-      const visible = items.filter((item) => {
-        if (effectiveFilter !== "all" && workspaceKey(item) !== effectiveFilter) return false;
-        if (!normalizedQuery) return true;
-        return [
-          item.name,
-          item.target,
-          item.description,
-          item.source_url,
-          item.session_title,
-          item.session_id,
-          workspaceTitle(item),
-        ].filter(Boolean).join(" ").toLowerCase().includes(normalizedQuery);
-      });
-
-      const groups = [];
-      for (const item of visible) {
-        const key = workspaceKey(item);
-        let group = groups.find((entry) => entry.key === key);
-        if (!group) {
-          group = { key, title: workspaceTitle(item), path: item.workspace_path || "", sessions: [] };
-          groups.push(group);
-        }
-        const sessionKey = item.session_id || "unknown";
-        let session = group.sessions.find((entry) => entry.key === sessionKey);
+        const sessionKeyValue = item.session_id || "unknown";
+        let session = workspace.sessions.find((entry) => entry.key === sessionKeyValue);
         if (!session) {
-          session = { key: sessionKey, label: sessionLabel(item), items: [] };
-          group.sessions.push(session);
+          session = { key: sessionKeyValue, label: sessionLabel(item), items: [] };
+          workspace.sessions.push(session);
         }
         session.items.push(item);
       }
+      for (const workspace of workspaces) {
+        workspace.recordCount = 0;
+        workspace.activeCount = 0;
+        for (const session of workspace.sessions) {
+          session.recordCount = session.items.length;
+          session.activeCount = session.items.filter((item) => item.status === "active").length;
+          session.latestAt = session.items[0]?.activated_at || "";
+          workspace.recordCount += session.recordCount;
+          workspace.activeCount += session.activeCount;
+        }
+      }
 
-      const renderRow = (item, index) => {
+      const normalizedQuery = query.trim().toLowerCase();
+      const searching = normalizedQuery.length > 0;
+      const matches = searching
+        ? items.filter((item) => [
+            item.name,
+            item.target,
+            item.description,
+            item.source_url,
+            item.session_title,
+            item.session_id,
+            workspaceTitle(item),
+          ].filter(Boolean).join(" ").toLowerCase().includes(normalizedQuery))
+        : [];
+      const activeWorkspace = !searching ? workspaces.find((entry) => entry.key === workspaceKey) || null : null;
+      const activeSession = activeWorkspace ? activeWorkspace.sessions.find((entry) => entry.key === sessionKey) || null : null;
+
+      const renderRow = (item, index, showContext) => {
         const active = item.status === "active";
         const resident = item.mode === "resident";
         return h("button", {
@@ -1518,6 +1698,7 @@ window.__ModuleLoader__.load({
               h("span", { className: "dsc-history-badge", "data-tone": active ? "active" : "cleaned" }, active ? dictionary.historyActive : dictionary.historyCleaned),
               resident ? h("span", { className: "dsc-history-badge", "data-tone": "resident" }, dictionary.historyResident) : h("span", { className: "dsc-history-badge" }, dictionary.historySingle),
             ),
+            showContext ? h("span", { className: "dsc-history-context" }, `${workspaceTitle(item)} / ${sessionLabel(item)}`) : null,
             h("span", { className: "dsc-history-target" }, item.target || item.candidate_id),
             item.description ? h("span", { className: "dsc-history-desc" }, item.description) : null,
           ),
@@ -1528,15 +1709,103 @@ window.__ModuleLoader__.load({
         );
       };
 
+      const renderFolder = (key, title, sub, meta, activeCount, onClick) => h("button", {
+        key,
+        type: "button",
+        className: "dsc-folder-row",
+        "aria-label": dictionary.historyFolderAria.replace("{name}", title),
+        onClick,
+      },
+        h("span", { className: "dsc-folder-icon", "aria-hidden": "true" }, folderGlyph(18)),
+        h("span", { className: "dsc-folder-main" },
+          h("span", { className: "dsc-folder-title" }, title),
+          sub ? h("span", { className: "dsc-folder-sub", title: sub }, sub) : null,
+        ),
+        h("span", { className: "dsc-folder-meta" },
+          h("strong", null, meta),
+          activeCount > 0 ? h("span", { className: "dsc-folder-active" }, dictionary.historySessionActiveMeta.replace("{active}", String(activeCount))) : null,
+        ),
+        h("span", { className: "dsc-folder-chevron", "aria-hidden": "true" }, chevronGlyph(14)),
+      );
+
+      const crumbs = [];
+      if (searching) {
+        crumbs.push(h("span", { key: "search", className: "dsc-history-crumb", "aria-current": "page" }, dictionary.historySearchContext));
+      } else {
+        crumbs.push(h("button", {
+          key: "root", type: "button", className: "dsc-history-crumb",
+          "aria-current": activeWorkspace ? undefined : "page",
+          onClick: activeWorkspace ? goToWorkspaces : undefined,
+        }, dictionary.historyBreadcrumbRoot));
+        if (activeWorkspace) {
+          crumbs.push(h("span", { key: "sep1", className: "dsc-history-crumb-sep", "aria-hidden": "true" }, "/"));
+          crumbs.push(h("button", {
+            key: "workspace", type: "button", className: "dsc-history-crumb", title: activeWorkspace.path || activeWorkspace.title,
+            "aria-current": activeSession ? undefined : "page",
+            onClick: activeSession ? () => openWorkspace(activeWorkspace.key) : undefined,
+          }, activeWorkspace.title));
+        }
+        if (activeSession) {
+          crumbs.push(h("span", { key: "sep2", className: "dsc-history-crumb-sep", "aria-hidden": "true" }, "/"));
+          crumbs.push(h("button", {
+            key: "session", type: "button", className: "dsc-history-crumb", title: activeSession.key,
+            "aria-current": "page",
+          }, activeSession.label));
+        }
+      }
+
+      let content = null;
+      if (loading) {
+        content = h("p", { className: "dsc-history-empty", role: "status" }, dictionary.historyLoading);
+      } else if (error) {
+        content = h("p", { className: "dsc-detail-error", role: "alert" }, dictionary.historyLoadError);
+      } else if (items.length === 0) {
+        content = h("p", { className: "dsc-history-empty" }, dictionary.historyEmpty);
+      } else if (searching) {
+        content = matches.length === 0
+          ? h("p", { className: "dsc-history-empty" }, dictionary.historyNoMatch)
+          : h("div", { className: "dsc-history-list" }, matches.map((item, index) => renderRow(item, index, true)));
+      } else if (!activeWorkspace) {
+        content = h("div", { className: "dsc-folder-list" },
+          workspaces.map((workspace) => renderFolder(
+            workspace.key,
+            workspace.title,
+            workspace.path,
+            dictionary.historyWorkspaceFolderMeta.replace("{sessions}", String(workspace.sessions.length)).replace("{records}", String(workspace.recordCount)),
+            workspace.activeCount,
+            () => openWorkspace(workspace.key),
+          )),
+        );
+      } else if (!activeSession) {
+        content = h("div", { className: "dsc-folder-list" },
+          activeWorkspace.sessions.map((session) => renderFolder(
+            session.key,
+            session.label,
+            formatLocalTime(session.latestAt, lang),
+            dictionary.historySessionFolderMeta.replace("{records}", String(session.recordCount)),
+            session.activeCount,
+            () => openSession(session.key),
+          )),
+        );
+      } else {
+        content = h("div", { className: "dsc-history-list" }, activeSession.items.map((item, index) => renderRow(item, index, false)));
+      }
+
       return h("section", { className: "dsc-panel dsc-history", key: "history", "data-plugin": "skill-scout-history" },
         h("div", { className: "dsc-panel-head" },
           h("div", { className: "dsc-panel-heading" },
-            h("span", { className: "dsc-panel-title" }, dictionary.historyTitle),
-            h("span", { className: "dsc-panel-meta" }, dictionary.historyMeta),
+            h("span", {
+              className: "dsc-history-title-wrap",
+              tabIndex: 0,
+              "aria-describedby": "dsc-history-help",
+            },
+              h("span", { className: "dsc-panel-title" }, dictionary.historyTitle),
+              h("span", { className: "dsc-tip-mark", "aria-hidden": "true" }, "i"),
+              h("span", { className: "dsc-history-tooltip", id: "dsc-history-help", role: "tooltip" }, dictionary.historyHelp),
+            ),
           ),
         ),
         h("div", { className: "dsc-history-body" },
-          h("p", { className: "dsc-hint", style: { margin: 0 } }, dictionary.historyHint),
           h("div", { className: "dsc-history-tools" },
             h("input", {
               className: "dsc-history-search",
@@ -1546,39 +1815,13 @@ window.__ModuleLoader__.load({
               "aria-label": dictionary.historySearchAria,
               onChange: (event) => setQuery(event.target.value),
             }),
-            workspaces.length > 1 ? h("select", {
-              className: "dsc-history-filter",
-              value: effectiveFilter,
-              "aria-label": dictionary.historyWorkspaceFilterAria,
-              onChange: (event) => setWorkspaceFilter(event.target.value),
-            },
-              h("option", { value: "all" }, dictionary.historyAllWorkspaces),
-              workspaces.map((entry) => h("option", { key: entry.key, value: entry.key }, entry.title)),
-            ) : null,
             h("span", { className: "dsc-history-count", role: "status" },
-              loading ? dictionary.detailLoading : dictionary.historyCount.replace("{shown}", String(visible.length)).replace("{total}", String(items.length)),
+              loading ? dictionary.historyLoading : dictionary[searching ? "historyCountSearch" : "historyCountAll"].replace("{count}", String(searching ? matches.length : items.length)),
             ),
             h("button", { type: "button", className: "dsc-button", style: { minHeight: "38px", padding: "0 12px" }, onClick: bumpTailRevision }, dictionary.historyRefresh),
           ),
-          error ? h("p", { className: "dsc-detail-error", role: "alert" }, dictionary.historyLoadError) : null,
-          !loading && !error && items.length === 0 ? h("p", { className: "dsc-history-empty" }, dictionary.historyEmpty) : null,
-          !loading && !error && items.length > 0 && visible.length === 0 ? h("p", { className: "dsc-history-empty" }, dictionary.historyNoMatch) : null,
-          visible.length > 0 ? h("div", { className: "dsc-history-list" },
-            groups.map((group) =>
-              h("section", { className: "dsc-history-group", key: group.key },
-                h("h4", { className: "dsc-history-workspace" },
-                  h("span", null, group.title),
-                  group.path ? h("span", { className: "dsc-history-workspace-path", title: group.path, "aria-label": dictionary.historyWorkspacePathAria }, group.path) : null,
-                ),
-                group.sessions.map((session) =>
-                  h("div", { className: "dsc-history-session", key: session.key },
-                    h("p", { className: "dsc-history-session-label", title: session.key }, session.label),
-                    session.items.map(renderRow),
-                  ),
-                ),
-              ),
-            ),
-          ) : null,
+          h("nav", { className: "dsc-history-breadcrumb", "aria-label": dictionary.historyBreadcrumbAria }, crumbs),
+          content,
         ),
       );
     }
@@ -1605,6 +1848,7 @@ window.__ModuleLoader__.load({
       const [dirty, setDirty] = React.useState(false);
       const [saving, setSaving] = React.useState(false);
       const [feedback, setFeedback] = React.useState(null);
+      const [longStayConfirmOpen, setLongStayConfirmOpen] = React.useState(false);
 
       React.useEffect(() => {
         if (!dirty && !saving && !loading) setDraft(toDraft(hostValue));
@@ -1833,7 +2077,10 @@ window.__ModuleLoader__.load({
                 checked: draft.longStayEnabled,
                 disabled: disabled,
                 "aria-describedby": "dsc-long-stay-hint",
-                onChange: (event) => updateDraft({ longStayEnabled: event.target.checked }),
+                onChange: (event) => {
+                  if (event.target.checked) setLongStayConfirmOpen(true);
+                  else updateDraft({ longStayEnabled: false });
+                },
               }),
               h("span", { className: "dsc-switch-track", "aria-hidden": "true" }),
             ),
@@ -1887,6 +2134,14 @@ window.__ModuleLoader__.load({
           ),
         ),
         props.showHistory ? h(SkillHistoryPanel, { connection: props.connection, locale: props.locale }) : null,
+        longStayConfirmOpen ? h(LongStayConfirmDialog, {
+          dictionary,
+          onCancel: () => setLongStayConfirmOpen(false),
+          onConfirm: () => {
+            setLongStayConfirmOpen(false);
+            updateDraft({ longStayEnabled: true });
+          },
+        }) : null,
       );
     }
 
