@@ -11,7 +11,7 @@ export const SAFE_SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/;
 
 export const LIFECYCLE_DEFAULTS = Object.freeze({
   longStayEnabled: false,
-  tempTtlMinutes: 30,
+  tempTtlMinutes: 5,
   longStayTtlMinutes: 1440,
 });
 
@@ -76,9 +76,6 @@ export function normalizeTurnActivity(raw) {
       const seen = new Set();
       for (const row of rows) {
         if (!isPlainObject(row) || typeof row.candidate_id !== "string" || !SAFE_CANDIDATE_ID.test(row.candidate_id) || seen.has(row.candidate_id)) continue;
-        if (row.status !== "cleaned" && row.status !== "active" && row.status !== undefined) {
-          // Unknown statuses are treated as cleaned so a malformed record never revives a skill.
-        }
         seen.add(row.candidate_id);
         const cleanedName = cleanText(row.name, 120).replace(/ +/g, " ");
         const mode = row.mode === "resident" || row.long_stay === true ? "resident" : "single";

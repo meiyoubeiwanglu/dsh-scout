@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 SCHEMA_VERSION = 1
 USER_AGENT = f"skill-scout/{VERSION} (local skill safety helper)"
 DEFAULT_TIMEOUT = 25
@@ -2682,7 +2682,11 @@ def main(argv: list[str] | None = None) -> int:
                 print("TEMPORARY_USE_READY (not installed; " + ("long-stay session scope" if activation.get("long_stay") else "single-task scope") + ")")
                 print(f"Read and apply: {activation['skill_md']}")
                 print(f"Audit verdict: {activation['audit_verdict']} | reviewed files: {len(activation['review']['reviewed_files'])}")
-                print(f"After the task: python <skill-scout>/scripts/skill_scout.py cleanup {activation['candidate_id']}")
+                if activation.get("long_stay"):
+                    print(f"When the long-stay task is truly finished: python <skill-scout>/scripts/skill_scout.py cleanup {activation['candidate_id']}")
+                else:
+                    print("After the task: leave this single-task activation active for the host retention window (default 5 min) so the user can promote it to long-stay; the host cleans it automatically.")
+                    print(f"Cleanup immediately only when the user asks to remove it now: python <skill-scout>/scripts/skill_scout.py cleanup {activation['candidate_id']}")
             return 0
         if args.command == "cleanup":
             if bool(args.all) == bool(args.candidate_id):

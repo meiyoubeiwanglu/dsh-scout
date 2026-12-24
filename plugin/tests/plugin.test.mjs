@@ -9,6 +9,7 @@ import {
   Config,
   DEFAULT_SETTINGS,
   PLUGIN_VERSION,
+  SESSION_DELETE_VERIFY_MS,
   SETTINGS_LIMITS,
   TURN_SKILLS_CHANNEL,
   ToolValidationError,
@@ -28,6 +29,7 @@ import {
   stripFrontmatter,
   sweepExpiredActivity,
   validateToolArgs,
+  verifyDeletedSessionAndCleanup,
 } from "../index.js";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -131,13 +133,14 @@ test("Config schema and normalizeConfig enforce bounded settings", () => {
     minDownloads: 500,
     minStars: 5,
     longStayEnabled: false,
-    tempTtlMinutes: 30,
+    tempTtlMinutes: 5,
     longStayTtlMinutes: 1440,
   });
   assert.throws(() => Config({ minDownloads: SETTINGS_LIMITS.minDownloads.min - 1 }));
   assert.throws(() => Config({ minStars: -1 }));
   assert.throws(() => Config({ minStars: SETTINGS_LIMITS.minStars.max + 1 }));
   assert.throws(() => Config({ tempTtlMinutes: 0 }));
+  assert.throws(() => Config({ tempTtlMinutes: 61 }));
   assert.throws(() => Config({ tempTtlMinutes: 1441 }));
   assert.throws(() => Config({ longStayTtlMinutes: 4 }));
   assert.throws(() => Config({ longStayTtlMinutes: 43_201 }));
@@ -282,7 +285,8 @@ test("python arguments are structured and command scoped", () => {
     "--json",
   ]);
   const tunedGuidance = makeRoutingGuidance({ ...DEFAULT_SETTINGS, longStayEnabled: true, tempTtlMinutes: 45, longStayTtlMinutes: 2880 });
-  assert.match(tunedGuidance, /after 45 minute\(s\)/);
+  assert.match(tunedGuidance, /idle for 45 minute\(s\)/);
+  assert.match(tunedGuidance, /Do NOT call cleanup immediately/);
   assert.match(tunedGuidance, /Long-stay mode is ENABLED/);
   assert.match(tunedGuidance, /fallback of 2880 minute\(s\)/);
   assert.match(makeRoutingGuidance(DEFAULT_SETTINGS), /Long-stay mode is disabled/);
@@ -471,7 +475,7 @@ test("temporary skill usage is grouped by session and turn, then marked cleaned"
       ok: true,
       value: {
         turns: rows,
-        settings: { longStayEnabled: false, tempTtlMinutes: 30, longStayTtlMinutes: 1440 },
+        settings: { longStayEnabled: false, tempTtlMinutes: 5, longStayTtlMinutes: 1440 },
       },
     });
     assert.equal(handler("unknown", {}).ok, false);
@@ -663,6 +667,9 @@ test("manifest, locales, icon, and bundled files are complete and self-contained
   assert.match(clientSource, /skill-scout\/temporary-skills/);
   assert.match(clientSource, /TURN_SKILLS_CHANNEL/);
   assert.match(clientSource, /prefers-reduced-motion/);
+  assert.match(clientSource, /@keyframes dsc-hero-glow/);
+  assert.match(clientSource, /dsc-history-workspace/);
+  assert.match(clientSource, /historyWorkspaceFilterAria/);
   assert.match(clientSource, /\.dsc-button-primary\s*\{[^}]*color: var\(--dsw-alias-label-primary/);
   assert.match(clientSource, /box-shadow: inset 0 -3px 0 0 var\(--dsw-alias-brand-primary/);
   assert.equal(clientSource.includes("color: var(--dsw-alias-bg-base"), false);
@@ -673,6 +680,8 @@ test("manifest, locales, icon, and bundled files are complete and self-contained
   assert.equal(indexSource.includes("showVersion"), false);
   assert.match(indexSource, /TURN_SKILLS_CHANNEL/);
   assert.match(indexSource, /recordTurnSkillOutcome/);
+  assert.match(indexSource, /verifyDeletedSessionAndCleanup/);
+  assert.match(readFileSync(join(ROOT, "skill", "SKILL.md"), "utf8"), /默认保留约 5 分钟/);
 });
 
 function withScoutState(fn) {
@@ -773,8 +782,30 @@ test("long-stay activation requires opt-in, spans later turns, toggles safely, a
   assert.equal(resolveSkillInfo({ candidateId, sessionId: "session-long" }).name, "long-demo");
   assert.equal(resolveSkillInfo({ candidateId, sessionId: "session-long" }).mode, "resident");
 
+  const otherCandidate = "clawhub-owner-other-2-efgh5678";
+  stageQuarantine(state, otherCandidate, activatedAt);
+  assert.equal(
+    recordTurnSkillOutcome(execFor("session-other", 2), { command: "activate" }, okRun(activationOutput(otherCandidate, "other-demo", activatedAt)), { nowMs: t0 }),
+    true,
+  );
   const ctx = makeFakeCtx();
   apply(ctx, enabled);
+  ctx.get = (key) => {
+    if (key === "workspaceRegistry") {
+      return { list: () => [{ id: "ws-demo", title: "测试工作区", path: "D:/workspace/demo", sessionIds: ["session-long"] }] };
+    }
+    if (key === "sessionQuery") {
+      return {
+        readTitleSnapshots: async (ids) => ids.map((id) => ({
+          sessionId: id,
+          status: "fulfilled",
+          value: { title: { title: id === "session-long" ? "长驻留测试会话" : "另一个会话" } },
+        })),
+        listSessions: async () => [{ header: { id: "session-other", cwd: "D:/unowned/demo" } }],
+      };
+    }
+    return undefined;
+  };
   const handler = ctx.rpcHandlers.get(TURN_SKILLS_CHANNEL);
   const rpcTurns = handler("turn-skills", { sessionId: "session-long", turn: 22 });
   assert.equal(rpcTurns.ok, true);
@@ -784,10 +815,20 @@ test("long-stay activation requires opt-in, spans later turns, toggles safely, a
   assert.equal(info.ok, true);
   assert.equal(info.value.skill.description, "A reviewed skill used across a long multi-turn document workflow.");
   assert.equal(info.value.skill.source_url, "https://clawhub.ai/owner/skills/long-demo");
-  const history = handler("history", {});
+  const history = await handler("history", {});
   assert.equal(history.ok, true);
-  assert.ok(history.value.items.some((item) => item.candidate_id === candidateId && item.session_id === "session-long" && item.turn === 20));
-  assert.equal(history.value.items[0].description, "A reviewed skill used across a long multi-turn document workflow.");
+  const longHistory = history.value.items.find((item) => item.candidate_id === candidateId && item.session_id === "session-long" && item.turn === 20);
+  assert.ok(longHistory);
+  assert.equal(longHistory.description, "A reviewed skill used across a long multi-turn document workflow.");
+  assert.equal(longHistory.workspace_id, "ws-demo");
+  assert.equal(longHistory.workspace_title, "测试工作区");
+  assert.equal(longHistory.workspace_path, "D:/workspace/demo");
+  assert.equal(longHistory.session_title, "长驻留测试会话");
+  const unassigned = history.value.items.find((item) => item.candidate_id === otherCandidate);
+  assert.equal(unassigned.workspace_id, "cwd:D:/unowned/demo");
+  assert.equal(unassigned.workspace_title, "未归属工作区");
+  assert.equal(unassigned.workspace_path, "D:/unowned/demo");
+  assert.equal(unassigned.session_title, "另一个会话");
   const demoted = handler("set-skill-mode", { sessionId: "session-long", candidateId, mode: "single" });
   assert.equal(demoted.ok, true);
   assert.equal(readTurnSkills("session-long").find((item) => item.turn === 20).skills[0].mode, "single");
@@ -895,6 +936,43 @@ test("idle fallback expires only unreferenced idle sessions and protects unknown
   assert.equal(existsSync(untracked), true);
 }));
 
+test("single-task retention defaults to five minutes and allows promotion during the window", withScoutState(async (state) => {
+  const at = "2026-12-24T12:00:00.000Z";
+  const t0 = Date.parse(at);
+  assert.equal(normalizeConfig({}).tempTtlMinutes, 5);
+  const shortId = "cand-retain-short-001";
+  const promoteId = "cand-retain-promote-002";
+  const shortDir = stageQuarantine(state, shortId, at);
+  const promoteDir = stageQuarantine(state, promoteId, at);
+  assert.equal(recordTurnSkillOutcome(execFor("session-retain", 1), { command: "activate" }, okRun(activationOutput(shortId, "retain-short", at)), { nowMs: t0 }), true);
+  assert.equal(recordTurnSkillOutcome(execFor("session-promote", 1), { command: "activate" }, okRun(activationOutput(promoteId, "retain-promote", at)), { nowMs: t0 }), true);
+
+  // After four minutes the skill is still available for promotion.
+  const atFour = sweepExpiredActivity({ nowMs: t0 + 4 * 60_000 });
+  assert.ok(!atFour.removed.includes(shortId));
+  assert.equal(existsSync(shortDir), true);
+  assert.equal(readTurnSkills("session-retain")[0].skills[0].status, "active");
+
+  // While the session is still running/busy, even the five-minute threshold cannot reclaim it.
+  const busyAtSix = sweepExpiredActivity({ nowMs: t0 + 6 * 60_000, busySessions: ["session-retain", "session-promote"] });
+  assert.ok(!busyAtSix.removed.includes(shortId));
+  assert.equal(readTurnSkills("session-retain")[0].skills[0].status, "active");
+
+  // A user promotes the second skill during the retention window; its short expiry is replaced by the long-stay TTL.
+  const enabled = normalizeConfig({ longStayEnabled: true });
+  const promoted = setSkillMode({ sessionId: "session-promote", candidateId: promoteId, mode: "resident", settings: enabled, nowMs: t0 + 4 * 60_000 });
+  assert.equal(promoted.ok, true);
+  const sweepAfterPromotion = sweepExpiredActivity({ nowMs: t0 + 6 * 60_000, settings: enabled });
+  assert.ok(sweepAfterPromotion.removed.includes(shortId));
+  assert.ok(!sweepAfterPromotion.removed.includes(promoteId));
+  assert.equal(existsSync(shortDir), false);
+  assert.equal(existsSync(promoteDir), true);
+  assert.equal(readTurnSkills("session-promote")[0].skills[0].status, "active");
+  assert.equal(readTurnSkills("session-promote")[0].skills[0].mode, "resident");
+  assert.equal(readTurnSkills("session-retain")[0].skills[0].status, "cleaned");
+  assert.equal(readTurnSkills("session-retain")[0].skills[0].cleanup_reason, "ttl-expired");
+}));
+
 test("session disposal hook cleans on delete but startup never sweeps active rows", withScoutState(async (state) => {
   const at = "2026-12-24T12:00:00.000Z";
   const candidateId = "cand-dispose-001";
@@ -909,17 +987,43 @@ test("session disposal hook cleans on delete but startup never sweeps active row
     listeners.get(event).add(listener);
     return () => listeners.get(event)?.delete(listener);
   };
+  let persistedSessions = [{ header: { id: "session-disposing" } }];
+  let liveSession;
+  ctx.get = (key) => {
+    if (key === "sessions") return { get: (id) => (id === "session-disposing" ? liveSession : undefined) };
+    if (key === "sessionQuery") return { listSessions: async () => persistedSessions };
+    return undefined;
+  };
   apply(ctx, { ...DEFAULT_SETTINGS, tempTtlMinutes: 1 });
   assert.equal(existsSync(dir), true);
   assert.equal(readTurnSkills("session-disposing")[0].skills[0].status, "active");
   assert.ok(listeners.has("session/disposed"));
   assert.ok(listeners.has("api-session/removed"));
   for (const listener of listeners.get("session/disposed")) listener({ id: "session-disposing" });
+  // Detaching a live session is not proof of deletion: verify first, never purge immediately.
+  assert.equal(existsSync(dir), true);
+  assert.equal(readTurnSkills("session-disposing")[0].skills[0].status, "active");
+  const unloaded = await verifyDeletedSessionAndCleanup(ctx, "session-disposing");
+  assert.equal(unloaded.cleaned, false);
+  assert.equal(unloaded.reason, "session-exists");
+  assert.equal(existsSync(dir), true);
+  // A session that is still live is also left alone.
+  liveSession = { id: "session-disposing" };
+  persistedSessions = [];
+  const stillLive = await verifyDeletedSessionAndCleanup(ctx, "session-disposing");
+  assert.equal(stillLive.cleaned, false);
+  assert.equal(stillLive.reason, "still-live");
+  assert.equal(existsSync(dir), true);
+  // Only once the live entry and persisted session are both gone does the scheduled check reclaim it.
+  liveSession = undefined;
+  for (const listener of listeners.get("api-session/removed")) listener("session-disposing");
+  await new Promise((resolve) => setTimeout(resolve, SESSION_DELETE_VERIFY_MS + 250));
   assert.equal(existsSync(dir), false);
   assert.equal(readTurnSkills("session-disposing")[0].skills[0].status, "cleaned");
   assert.equal(readTurnSkills("session-disposing")[0].skills[0].cleanup_reason, "session-deleted");
-  // A duplicate removal notification is idempotent and other sessions are untouched.
-  for (const listener of listeners.get("api-session/removed")) listener("session-disposing");
+  // A duplicate removal notification is idempotent.
+  const duplicate = await verifyDeletedSessionAndCleanup(ctx, "session-disposing");
+  assert.equal(duplicate.cleaned, false);
   assert.equal(readTurnSkills("session-disposing")[0].skills[0].status, "cleaned");
   for (const effect of [...ctx.effects].reverse()) effect.dispose?.();
   assert.equal(listeners.get("session/disposed").size, 0);
