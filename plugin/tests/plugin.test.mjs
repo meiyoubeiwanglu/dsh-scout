@@ -271,7 +271,7 @@ test("client module registers paired settings section and icon without side effe
   try {
     await import(`../client.js?test=${Date.now()}`);
     assert.ok(definition);
-    assert.equal(definition.id, "@local/dsh-skill-scout");
+    assert.equal(definition.id, "dsh-skill-scout");
     const fakeReact = { createElement: () => null };
     const plugin = definition.factory((id) => {
       assert.equal(id, "react");
@@ -398,7 +398,9 @@ test("temporary skill usage is grouped by session and turn, then marked cleaned"
 
 test("manifest, locales, icon, and bundled files are complete and self-contained", () => {
   const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
-  assert.equal(pkg.name, "@local/dsh-skill-scout");
+  assert.equal(pkg.name, "dsh-skill-scout");
+  assert.equal(pkg.private, false);
+  assert.equal(pkg.license, "MIT");
   assert.equal(pkg.type, "module");
   assert.equal(pkg.version, PLUGIN_VERSION);
   assert.equal(pkg.dsh.bundle.patch, "./cordis.patch.yml");
@@ -425,7 +427,7 @@ test("manifest, locales, icon, and bundled files are complete and self-contained
   }
   const patch = readFileSync(join(ROOT, "cordis.patch.yml"), "utf8");
   assert.match(patch, /id: skill-scout/);
-  assert.match(patch, /name: "@local\/dsh-skill-scout"/);
+  assert.match(patch, /name: "dsh-skill-scout"/);
   const clientSource = readFileSync(join(ROOT, "client.js"), "utf8");
   assert.match(clientSource, new RegExp(`const PLUGIN_VERSION = "${PLUGIN_VERSION.replaceAll(".", "\\.")}"`));
   assert.match(clientSource, /settings\.section/);

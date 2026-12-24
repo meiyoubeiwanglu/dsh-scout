@@ -1,9 +1,29 @@
 {
-  "name": "@local/dsh-skill-scout",
+  "name": "dsh-skill-scout",
   "version": "1.2.0",
-  "private": true,
+  "private": false,
   "license": "MIT",
   "description": "Skill Scout for DeepSeek Harness: installed-first skill routing, audited marketplace discovery, quarantine and one-task temporary use.",
+  "keywords": [
+    "deepseek-harness",
+    "dsh-plugin",
+    "skill-scout",
+    "skills",
+    "marketplace"
+  ],
+  "homepage": "https://github.com/meiyoubeiwanglu/dsh-scout#readme",
+  "bugs": {
+    "url": "https://github.com/meiyoubeiwanglu/dsh-scout/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/meiyoubeiwanglu/dsh-scout.git",
+    "directory": "plugin"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
   "type": "module",
   "main": "./index.js",
   "exports": {

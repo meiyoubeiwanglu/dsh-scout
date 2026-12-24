@@ -6,9 +6,9 @@
 
 | 路径 | 说明 |
 | --- | --- |
-| `plugin/` | DSH 插件 `@local/dsh-skill-scout` 1.2.0：运行时技能、`skill_scout` 原生工具、路由提示、设置页、回合尾部临时技能栏与测试 |
+| `plugin/` | DSH 插件 `dsh-skill-scout` 1.2.0：运行时技能、`skill_scout` 原生工具、路由提示、设置页、回合尾部临时技能栏与测试 |
 | `skill/` | 技能 1.0.3 独立源码：`SKILL.md`、Python 标准库审计工具、安全策略与测试 |
-| `dist/` | 当前发布包：`dsh-skill-scout-1.2.0.zip`、`skill-scout-1.0.3.zip` |
+| `dist/` | 当前发布包：`dsh-skill-scout-1.2.0.tgz`（npm tarball）、`dsh-skill-scout-1.2.0.zip`、`skill-scout-1.0.3.zip` |
 
 更详细的说明：
 
@@ -26,9 +26,25 @@
 - **隔离与审计**：安全解包、哈希校验、路径/符号链接/体积限制、静态规则检测、人工复核门与单任务临时激活；任务结束清理隔离副本。
 - **不自动安装第三方技能**：候选只进入 `~/.dsh/skill-scout/quarantine`，不写入技能目录、不自动执行下载代码。
 
-## 安装（本地插件目录）
+## 安装
 
-在 DSH 中用插件管理器安装 `@local/dsh-skill-scout` 的本地目录 `plugin/`（绝对路径），或通过 **Plugins → Add plugin** 选择 `plugin` 目录。安装依赖需要能解析 `@deepseek-ai/schemastery` 与 Python 3。
+### 从 npm 安装
+
+DSH 插件管理器可直接安装 npm 包名：
+
+```text
+dsh-skill-scout
+```
+
+或指定版本 `dsh-skill-scout@1.2.0`。发布信息见 [npmjs.com/package/dsh-skill-scout](https://www.npmjs.com/package/dsh-skill-scout)。
+
+### 从 GitHub Releases 安装
+
+在 [GitHub Releases](https://github.com/meiyoubeiwanglu/dsh-scout/releases) 下载 `dsh-skill-scout-1.2.0.tgz` 或离线压缩包后，通过 DSH 插件管理器安装固定版本。
+
+### 从本地目录安装
+
+在 DSH 中用插件管理器安装本地目录 `plugin/`（绝对路径），或通过 **Plugins → Add plugin** 选择 `plugin` 目录。安装依赖需要能解析 `@deepseek-ai/schemastery` 与 Python 3。
 
 ## 设置
 
@@ -48,7 +64,7 @@ cd ../skill
 python -m unittest discover -s tests
 ```
 
-插件侧 11 项测试，技能侧 24 项测试。插件测试还包含本地 UI harness（`plugin/tests/ui-harness.html`）与真实 React 渲染截图。
+插件侧 12 项测试，技能侧 24 项测试。插件测试还包含本地 UI harness（`plugin/tests/ui-harness.html`）与真实 React 渲染截图。
 
 ## 安全边界
 

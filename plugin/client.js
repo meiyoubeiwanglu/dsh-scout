@@ -1,5 +1,5 @@
 window.__ModuleLoader__.load({
-  id: "@local/dsh-skill-scout",
+  id: "dsh-skill-scout",
   factory(require) {
     const React = require("react");
     const h = React.createElement;
@@ -538,7 +538,7 @@ window.__ModuleLoader__.load({
       let forms;
       try { forms = typeof ctx.get === "function" ? ctx.get("configForms") : undefined; } catch {}
       if (forms && typeof forms.get === "function") {
-        for (const key of [SECTION_ID, `include:${SECTION_ID}`, "@local/dsh-skill-scout", `${SECTION_ID}#${SECTION_ID}`]) {
+        for (const key of [SECTION_ID, `include:${SECTION_ID}`, "dsh-skill-scout", `${SECTION_ID}#${SECTION_ID}`]) {
           try {
             const scope = forms.get(key);
             if (scope && typeof scope.getSnapshot === "function") return scope;

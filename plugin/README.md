@@ -53,3 +53,7 @@
 - 关闭或卸载插件会移除运行时技能、工具、提示、设置页和回合尾部临时技能栏，但不会删除隔离区缓存；隔离区可手动用 `skill_scout` 的 `cleanup`（`all: true`）清理。
 
 详细规则见 `skill/references/security-policy.md`。
+
+## License
+
+[MIT](LICENSE)
