@@ -6,9 +6,9 @@
 
 | 路径 | 说明 |
 | --- | --- |
-| `plugin/` | DSH 插件 `dsh-skill-scout` 1.4.0：运行时技能、`skill_scout` 原生工具、任务路由与关键词排序、设置页、回合尾部临时技能栏与测试 |
-| `skill/` | 技能 1.2.0 独立源码：`SKILL.md`、任务路由/关键词规范化/口碑排序、Python 标准库审计工具、安全策略与测试 |
-| `dist/` | 当前发布包：`dsh-skill-scout-1.4.0.tgz`（npm tarball）、`dsh-skill-scout-1.4.0.zip`、`skill-scout-1.2.0.zip` |
+| `plugin/` | DSH 插件 `dsh-skill-scout` 1.5.0：运行时技能、`skill_scout` 原生工具、任务路由与关键词排序、设置页、回合尾部临时技能栏与测试 |
+| `skill/` | 技能 1.3.0 独立源码：`SKILL.md`、任务路由/关键词规范化/口碑排序、Python 标准库审计工具、安全策略与测试 |
+| `dist/` | 当前发布包：`dsh-skill-scout-1.5.0.tgz`（npm tarball）、`dsh-skill-scout-1.5.0.zip`、`skill-scout-1.3.0.zip` |
 
 更详细的说明：
 
@@ -19,7 +19,7 @@
 ## 功能
 
 - **已装优先**：先读取 DSH 当前技能目录；`scan-installed` 补充扫描用户级技能目录。
-- **任务路由与关键词识别**：`route` 命令在本地判断任务是否需要技能。简单问候、基础问答、定义辨析、简单计算、教程问答、推荐清单和普通网页搜索直接跳过；除 PPT（含常见误拼 `ptt`）、Word/PDF、Excel、数据分析、编程、游戏、大范围文件处理外，已根据实际插件与三个技能市场反向调研，扩展到视觉/UI 设计、图像、视频、音频/配音/音乐、写作文案、营销/SEO/社媒、深度研究、教育课程、金融财务、法律合规、浏览器/工作流自动化、数据库/SQL、记忆/上下文/知识库、Git 等主题，并输出规范化关键词与最多 4 组检索词。
+- **任务路由与关键词识别**：`route` 命令在本地判断任务是否需要技能。简单问候、基础问答、定义辨析、简单计算、教程问答、推荐清单和普通网页搜索直接跳过；除 PPT（含常见误拼 `ptt`）、Word/PDF、Excel、数据分析、编程、游戏、大范围文件处理外，已根据实际插件与三个技能市场反向调研，扩展到视觉/UI 与 3D 设计、图像、视频/动画、音频/配音/音乐、写作文案、营销/SEO/社媒、深度研究、教育课程、金融财务、法律合规、浏览器/工作流自动化、数据库/SQL、记忆/上下文/知识库/笔记、翻译/本地化、安全审计/Git 等主题，并输出规范化关键词与最多 4 组检索词。
 - **公开市场检索**：查询 ClawHub、skills.sh、SkillPie 公共 API；默认推荐门槛为下载/安装量 ≥ 1000、技能级星标/点赞 ≥ 20。
 - **口碑优先排序**：合格候选先于不合格候选；合格结果按 `recommendation.score` 排序——下载/安装量 45% + 技能级 stars/likes 35% + 查询覆盖 20%，同时返回分项便于人工判断。
 - **设置界面**：DSH **设置 → 技能侦察（Skill Scout）** 可调整推荐下载量与星标/点赞门槛；**版本号始终显示**。
@@ -38,11 +38,11 @@ DSH 插件管理器可直接安装 npm 包名：
 dsh-skill-scout
 ```
 
-或指定版本 `dsh-skill-scout@1.4.0`。发布信息见 [npmjs.com/package/dsh-skill-scout](https://www.npmjs.com/package/dsh-skill-scout)。
+或指定版本 `dsh-skill-scout@1.5.0`。发布信息见 [npmjs.com/package/dsh-skill-scout](https://www.npmjs.com/package/dsh-skill-scout)。
 
 ### 从 GitHub Releases 安装
 
-在 [GitHub Releases](https://github.com/meiyoubeiwanglu/dsh-skill-scout/releases) 下载 `dsh-skill-scout-1.4.0.tgz` 或离线压缩包后，通过 DSH 插件管理器安装固定版本。
+在 [GitHub Releases](https://github.com/meiyoubeiwanglu/dsh-skill-scout/releases) 下载 `dsh-skill-scout-1.5.0.tgz` 或离线压缩包后，通过 DSH 插件管理器安装固定版本。
 
 ### 从本地目录安装
 

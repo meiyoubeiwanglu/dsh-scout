@@ -9,7 +9,7 @@ import z from "@deepseek-ai/schemastery";
 const execFileAsync = promisify(execFile);
 
 export const name = "dsh-skill-scout";
-export const PLUGIN_VERSION = "1.4.0";
+export const PLUGIN_VERSION = "1.5.0";
 
 export const SETTINGS_LIMITS = Object.freeze({
   minDownloads: { min: 100, max: 10_000_000 },

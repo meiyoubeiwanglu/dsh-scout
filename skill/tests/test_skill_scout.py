@@ -398,6 +398,11 @@ class TaskRoutingAndRankingTests(unittest.TestCase):
             ("优化这个MySQL数据库的慢查询和索引", "database"),
             ("帮我整理压缩会话上下文并归档到知识库", "memory-context"),
             ("帮我用Git管理项目分支并解决合并冲突", "coding"),
+            ("帮我用Blender做一个3D建模并渲染产品图", "design"),
+            ("帮我制作一节数学动画视频", "video"),
+            ("把这份PDF文档翻译成英文并校对", "translation"),
+            ("帮我做一次代码安全审计，检查SQL注入漏洞", "security"),
+            ("帮我整理Obsidian笔记到知识库", "memory-context"),
         ]
         for task, expected in cases:
             with self.subTest(task=task):
@@ -406,7 +411,7 @@ class TaskRoutingAndRankingTests(unittest.TestCase):
                 self.assertIn(expected, r["categories"])
                 self.assertGreaterEqual(len(r["keywords"]), 3)
                 self.assertTrue(1 <= len(r["suggested_queries"]) <= 4)
-        for task in ["推荐几款海报设计软件", "什么是数据库索引", "如何设计一个logo"]:
+        for task in ["推荐几款海报设计软件", "什么是数据库索引", "如何设计一个logo", "翻译一下这句话", "安全审计是什么"]:
             with self.subTest(task=task):
                 self.assertFalse(ss.route_task(task)["needs_skill"])
 

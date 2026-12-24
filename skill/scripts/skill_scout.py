@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 SCHEMA_VERSION = 1
 USER_AGENT = f"skill-scout/{VERSION} (local skill safety helper)"
 DEFAULT_TIMEOUT = 25
@@ -477,10 +477,10 @@ _TASK_ROUTES: list[dict[str, Any]] = [
     {
         "id": "design",
         "label": "视觉与 UI 设计",
-        "artifact": r"(?i)(?<![a-z])(?:ui|ux|logo|poster|cover|wireframe|prototype|branding|graphic\s*design|design\s*system)(?![a-z])|海报|封面图|封面设计|标志设计|品牌视觉|品牌设计|界面设计|视觉设计|平面设计|版式设计|原型设计|线框图|图标设计|配色方案|设计规范|网站设计|页面设计",
-        "action": r"(?i)(?:设计|制作|做|生成|创建|绘制|改版|重设计|优化|美化|评审|检查|规范|排版|配色|design|create|make|build|redraw|redesign|review|improve|optimi[sz]e|generate|draw|prototype)",
-        "queries": ["ui ux design", "graphic design", "web design"],
-        "keywords": ["ui", "ux", "graphic design", "web design", "poster", "cover", "logo", "wireframe", "prototype", "design system", "branding", "视觉设计", "海报", "封面"],
+        "artifact": r"(?i)(?<![a-z])(?:ui|ux|logo|poster|cover|wireframe|prototype|branding|graphic\s*design|design\s*system|3d|blender|three\.js)(?![a-z])|海报|封面图|封面设计|标志设计|品牌视觉|品牌设计|界面设计|视觉设计|平面设计|版式设计|原型设计|线框图|图标设计|配色方案|设计规范|网站设计|页面设计|3D|三维|三维建模|建模",
+        "action": r"(?i)(?:设计|制作|做|生成|创建|绘制|改版|重设计|优化|美化|评审|检查|规范|排版|配色|建模|渲染|design|create|make|build|redraw|redesign|review|improve|optimi[sz]e|generate|draw|prototype|model|render)",
+        "queries": ["ui ux design", "graphic design", "web design", "3d design"],
+        "keywords": ["ui", "ux", "graphic design", "web design", "poster", "cover", "logo", "wireframe", "prototype", "design system", "branding", "3d modeling", "blender", "视觉设计", "海报", "封面", "三维建模"],
     },
     {
         "id": "image",
@@ -493,16 +493,16 @@ _TASK_ROUTES: list[dict[str, Any]] = [
     {
         "id": "video",
         "label": "视频生成与剪辑",
-        "artifact": r"(?i)(?<![a-z])(?:videos?|vlog|remotion|hyperframes|ffmpeg|movie|reels?|shorts)(?![a-z])|视频|短视频|宣传片|片头|混剪|分镜|视频号|视频脚本|字幕|影视",
-        "action": r"(?i)(?:生成|制作|剪辑|编辑|处理|优化|压缩|转码|加字幕|提取字幕|字幕翻译|字幕烧录|配音|混剪|合成|导出|拆解|复刻|拍摄|设计|写|分析|翻译|render|create|make|edit|generate|process|optimi[sz]e|compress|transcode|subtitle|caption|produce|cut|remix|analy[sz]e|translate)",
-        "queries": ["video editing", "video generation", "video production"],
-        "keywords": ["video editing", "video generation", "video production", "remotion", "hyperframes", "ffmpeg", "subtitle", "短视频", "视频剪辑", "分镜"],
+        "artifact": r"(?i)(?<![a-z])(?:videos?|vlog|remotion|hyperframes|ffmpeg|movie|reels?|shorts|animation|motion\s*graphics|manim)(?![a-z])|视频|短视频|宣传片|片头|混剪|分镜|视频号|视频脚本|字幕|影视|动画|动效",
+        "action": r"(?i)(?:生成|制作|剪辑|编辑|处理|优化|压缩|转码|加字幕|提取字幕|字幕翻译|字幕烧录|转写|转录|转文字|转成|转为|配音|混剪|合成|导出|拆解|复刻|拍摄|设计|写|分析|翻译|render|create|make|edit|generate|process|optimi[sz]e|compress|transcode|subtitle|caption|produce|cut|remix|analy[sz]e|translate)",
+        "queries": ["video editing", "video generation", "animation", "video production"],
+        "keywords": ["video editing", "video generation", "video production", "animation", "motion graphics", "manim", "remotion", "hyperframes", "ffmpeg", "subtitle", "短视频", "视频剪辑", "分镜", "动画"],
     },
     {
         "id": "audio",
         "label": "音频、配音与音乐",
         "artifact": r"(?i)(?<![a-z])(?:audio|music|voice|voiceover|podcast|audiobook|tts|asr|transcription|speech)(?![a-z])|音频|语音|配音|音乐|有声书|播客|录音|语音合成|语音识别|音频转写",
-        "action": r"(?i)(?:生成|制作|创作|编辑|剪辑|处理|转写|转录|识别|合成|配音|加字幕|提取|转换|混音|降噪|作曲|编曲|翻译|generate|create|compose|edit|process|transcribe|synthesi[sz]e|convert|mix|dub|translate|recognize)",
+        "action": r"(?i)(?:生成|制作|创作|编辑|剪辑|处理|转写|转录|转成|转为|转文字|识别|合成|配音|加字幕|提取|转换|混音|降噪|作曲|编曲|翻译|generate|create|compose|edit|process|transcribe|synthesi[sz]e|convert|mix|dub|translate|recognize)",
         "queries": ["audio editing", "music generation", "speech transcription"],
         "keywords": ["audio editing", "music generation", "speech transcription", "tts", "asr", "voiceover", "podcast", "audiobook", "音频", "配音", "音乐", "有声书"],
     },
@@ -573,10 +573,26 @@ _TASK_ROUTES: list[dict[str, Any]] = [
     {
         "id": "memory-context",
         "label": "记忆、上下文与知识库",
-        "artifact": r"(?i)(?<![a-z])(?:memory|context\s+window|knowledge\s+base|session\s+archive|subagents?|agent\s+workflows?)(?![a-z])|记忆|上下文|知识库|会话记录|聊天记录|会话归档|子代理|agent工作流",
+        "artifact": r"(?i)(?<![a-z])(?:memory|context\s+window|knowledge\s+base|session\s+archive|subagents?|agent\s+workflows?|notion|obsidian|note[-\s]?taking)(?![a-z])|记忆|上下文|知识库|会话记录|聊天记录|会话归档|子代理|agent工作流|笔记|notion|obsidian",
         "action": r"(?i)(?:管理|整理|压缩|归档|检索|搜索|总结|构建|建立|配置|迁移|备份|清理|维护|优化|manage|organi[sz]e|compress|archive|search|summari[sz]e|build|configure|migrate|backup|clean|maintain|optimi[sz]e)",
-        "queries": ["memory management", "context management", "knowledge base"],
-        "keywords": ["memory", "context", "knowledge base", "session archive", "subagent", "记忆", "上下文", "知识库", "会话归档"],
+        "queries": ["memory management", "context management", "knowledge base", "note taking"],
+        "keywords": ["memory", "context", "knowledge base", "session archive", "subagent", "notion", "obsidian", "note taking", "记忆", "上下文", "知识库", "会话归档", "笔记"],
+    },
+    {
+        "id": "translation",
+        "label": "翻译与本地化",
+        "artifact": r"(?i)(?<![a-z])(?:translation|locali[sz]ation|multilingual|locali[sz]e)(?![a-z])|翻译文档|文档翻译|论文翻译|字幕翻译|网站翻译|软件翻译|界面翻译|说明书翻译|本地化|多语言|文档|PDF|论文|字幕|网站|软件|APP|界面|说明书",
+        "action": r"(?i)(?:翻译|译成|译为|翻译成|本地化|translate|locali[sz]e)",
+        "queries": ["translation", "localization", "multilingual"],
+        "keywords": ["translation", "localization", "multilingual", "i18n", "翻译", "本地化", "多语言"],
+    },
+    {
+        "id": "security",
+        "label": "安全审计与漏洞检查",
+        "artifact": r"(?i)(?<![a-z])(?:security|vulnerabilit(?:y|ies)|penetration\s*test|pentest|owasp|cve)(?![a-z])|安全审计|网络安全|漏洞|渗透测试|安全扫描|代码安全|等保|合规检查",
+        "action": r"(?i)(?:审计|扫描|测试|评估|修复|分析|检查|识别|报告|加固|review|audit|scan|test|assess|fix|analy[sz]e|check|detect|report|harden)",
+        "queries": ["security audit","vulnerability scanning","penetration testing"],
+        "keywords": ["security", "security audit", "vulnerability", "penetration testing", "owasp", "安全审计", "漏洞扫描", "渗透测试"],
     },
 ]
 
@@ -647,7 +663,11 @@ def route_task(task: str) -> dict[str, Any]:
     if simple_reason is not None:
         # A how-to/recommendation phrasing without a concrete request should not
         # trigger a marketplace scan even if the topic itself is a complex domain.
-        if (simple_signal == "howto_question" and not has_help) or simple_signal == "simple_recommendation":
+        if (
+            (simple_signal == "howto_question" and not has_help)
+            or simple_signal == "simple_recommendation"
+            or (simple_signal == "definition_question" and not _CREATION_REQUEST_RE.search(canonical))
+        ):
             return {
                 "schema": ROUTE_SCHEMA,
                 "tool_version": VERSION,
