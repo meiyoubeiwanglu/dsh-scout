@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -389,6 +389,44 @@ test("temporary skill usage is grouped by session and turn, then marked cleaned"
     const all = readTurnSkills("session-demo");
     assert.deepEqual(all.map((entry) => entry.turn), [8, 9]);
     assert.ok(all.flatMap((entry) => entry.skills).every((row) => row.status === "cleaned"));
+  } finally {
+    if (previous === undefined) delete process.env.SKILL_SCOUT_HOME;
+    else process.env.SKILL_SCOUT_HOME = previous;
+    rmSync(state, { recursive: true, force: true });
+  }
+});
+
+test("turn activity handles hostile ids, write failures, and external CLI cleanup safely", () => {
+  const state = mkdtempSync(join(tmpdir(), "skill-scout-activity-hardening-"));
+  const previous = process.env.SKILL_SCOUT_HOME;
+  process.env.SKILL_SCOUT_HOME = state;
+  try {
+    for (const id of ["constructor", "__proto__", "toString", "session/../x", "", "x".repeat(201)]) {
+      assert.deepEqual(readTurnSkills(id), []);
+    }
+    const exec = { agent: { id: "session-safe", session: { snapshotEvents: () => [{ data: { turn: 3 } }] } } };
+    const activation = {
+      status: "active_temp",
+      candidate_id: "cand-safe-001",
+      skill_name: "safe-helper",
+      target: "clawhub:fixture/safe-helper",
+      activated_at: "2026-12-24T04:00:00Z",
+    };
+    const ok = (value) => ({ exitCode: 0, stdout: JSON.stringify(value), stderr: "" });
+    const quarantine = join(state, "quarantine", activation.candidate_id);
+    mkdirSync(quarantine, { recursive: true });
+    writeFileSync(join(quarantine, "activation.json"), JSON.stringify({ status: "active_temp", activated_at: activation.activated_at }));
+    assert.equal(recordTurnSkillOutcome(exec, { command: "activate" }, ok(activation)), true);
+    assert.equal(readTurnSkills("session-safe")[0].skills[0].status, "active");
+
+    rmSync(quarantine, { recursive: true, force: true });
+    assert.equal(readTurnSkills("session-safe")[0].skills[0].status, "cleaned");
+
+    const notADir = join(state, "not-a-dir");
+    writeFileSync(notADir, "x");
+    process.env.SKILL_SCOUT_HOME = notADir;
+    assert.equal(recordTurnSkillOutcome(exec, { command: "activate" }, ok({ ...activation, candidate_id: "cand-safe-002" })), false);
+    assert.deepEqual(readTurnSkills("session-safe"), []);
   } finally {
     if (previous === undefined) delete process.env.SKILL_SCOUT_HOME;
     else process.env.SKILL_SCOUT_HOME = previous;

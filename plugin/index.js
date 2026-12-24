@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,7 +9,7 @@ import z from "@deepseek-ai/schemastery";
 const execFileAsync = promisify(execFile);
 
 export const name = "dsh-skill-scout";
-export const PLUGIN_VERSION = "1.2.0";
+export const PLUGIN_VERSION = "1.2.1";
 
 export const SETTINGS_LIMITS = Object.freeze({
   minDownloads: { min: 100, max: 10_000_000 },
@@ -127,6 +127,8 @@ export const TURN_SKILLS_CHANNEL = "/dsh-skill-scout/turn-skills";
 const TURN_SKILLS_FILE = "turn-skills.json";
 const MAX_TURNS_PER_SESSION = 120;
 const MAX_ACTIVITY_SESSIONS = 80;
+const SAFE_CANDIDATE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/;
+const SAFE_SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/;
 
 function activityRoot() {
   const raw = process.env.SKILL_SCOUT_HOME?.trim();
@@ -139,20 +141,22 @@ function activityFile() {
 }
 
 function normalizeTurnActivity(raw) {
-  const sessions = {};
-  const source = isPlainObject(raw?.sessions) ? raw.sessions : {};
+  const sessions = Object.create(null);
+  const source = isPlainObject(raw?.sessions) ? raw.sessions : null;
+  if (!source) return { version: 1, sessions };
   for (const [sessionId, entry] of Object.entries(source)) {
-    if (!sessionId || !isPlainObject(entry) || !isPlainObject(entry.turns)) continue;
-    const turns = {};
+    if (!SAFE_SESSION_ID.test(sessionId) || !isPlainObject(entry) || !isPlainObject(entry.turns)) continue;
+    const turns = Object.create(null);
     for (const [turnKey, rows] of Object.entries(entry.turns)) {
       const turn = Number(turnKey);
       if (!Number.isInteger(turn) || turn < 1 || !Array.isArray(rows)) continue;
       const skills = [];
       const seen = new Set();
       for (const row of rows) {
-        if (!isPlainObject(row) || typeof row.candidate_id !== "string" || !row.candidate_id || seen.has(row.candidate_id)) continue;
+        if (!isPlainObject(row) || typeof row.candidate_id !== "string" || !SAFE_CANDIDATE_ID.test(row.candidate_id) || seen.has(row.candidate_id)) continue;
         seen.add(row.candidate_id);
-        const name = typeof row.name === "string" && row.name.trim() ? row.name.trim().slice(0, 120) : row.candidate_id;
+        const cleanedName = typeof row.name === "string" ? row.name.replace(/[\u0000-\u001F\u007F]/g, " ").trim().slice(0, 120) : "";
+        const name = cleanedName || row.candidate_id;
         skills.push({
           candidate_id: row.candidate_id,
           name,
@@ -172,7 +176,7 @@ function loadTurnActivity() {
   try {
     return normalizeTurnActivity(JSON.parse(readFileSync(activityFile(), "utf8")));
   } catch {
-    return { version: 1, sessions: {} };
+    return { version: 1, sessions: Object.create(null) };
   }
 }
 
@@ -190,10 +194,35 @@ function pruneTurnActivity(data) {
 
 function saveTurnActivity(data) {
   const file = activityFile();
-  mkdirSync(dirname(file), { recursive: true });
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   const temp = `${file}.${process.pid}.tmp`;
-  writeFileSync(temp, `${JSON.stringify(pruneTurnActivity(normalizeTurnActivity(data)), null, 2)}\n`, "utf8");
+  writeFileSync(temp, `${JSON.stringify(pruneTurnActivity(normalizeTurnActivity(data)), null, 2)}\n`, {
+    encoding: "utf8",
+    mode: 0o600,
+  });
   renameSync(temp, file);
+}
+
+function reconcileTurnActivity(data) {
+  const quarantine = join(activityRoot(), "quarantine");
+  if (!existsSync(quarantine)) return data;
+  for (const entry of Object.values(data.sessions)) {
+    for (const rows of Object.values(entry.turns)) {
+      for (const row of rows) {
+        if (row.status === "cleaned") continue;
+        let stillActive = false;
+        try {
+          const activation = JSON.parse(readFileSync(join(quarantine, row.candidate_id, "activation.json"), "utf8"));
+          stillActive = isPlainObject(activation)
+            && activation.status === "active_temp"
+            && typeof activation.activated_at === "string"
+            && activation.activated_at === row.activated_at;
+        } catch {}
+        if (!stillActive) row.status = "cleaned";
+      }
+    }
+  }
+  return data;
 }
 
 export function currentTurnForExec(exec) {
@@ -209,9 +238,17 @@ export function currentTurnForExec(exec) {
 }
 
 export function recordTurnSkillOutcome(exec, input, run) {
+  try {
+    return recordTurnSkillOutcomeUnsafe(exec, input, run);
+  } catch {
+    return false;
+  }
+}
+
+function recordTurnSkillOutcomeUnsafe(exec, input, run) {
   if (!isPlainObject(input) || !isPlainObject(run) || run.exitCode !== 0) return false;
   const sessionId = typeof exec?.agent?.id === "string" ? exec.agent.id : "";
-  if (!sessionId) return false;
+  if (!SAFE_SESSION_ID.test(sessionId)) return false;
   let output;
   try {
     output = JSON.parse(String(run.stdout ?? "").trim());
@@ -220,16 +257,15 @@ export function recordTurnSkillOutcome(exec, input, run) {
   }
   const data = loadTurnActivity();
   if (input.command === "activate") {
-    if (!isPlainObject(output) || output.status !== "active_temp" || typeof output.candidate_id !== "string") return false;
+    if (!isPlainObject(output) || output.status !== "active_temp" || typeof output.candidate_id !== "string" || !SAFE_CANDIDATE_ID.test(output.candidate_id)) return false;
     const turn = currentTurnForExec(exec);
     if (!Number.isInteger(turn)) return false;
-    const entry = data.sessions[sessionId] ?? (data.sessions[sessionId] = { turns: {} });
+    const entry = Object.hasOwn(data.sessions, sessionId) ? data.sessions[sessionId] : (data.sessions[sessionId] = { turns: Object.create(null) });
     const list = entry.turns[String(turn)] ?? (entry.turns[String(turn)] = []);
+    const rawName = typeof output.skill_name === "string" ? output.skill_name : "";
     const row = {
       candidate_id: output.candidate_id,
-      name: typeof output.skill_name === "string" && output.skill_name.trim()
-        ? output.skill_name.trim().slice(0, 120)
-        : output.candidate_id,
+      name: rawName.replace(/[\u0000-\u001F\u007F]/g, " ").trim().slice(0, 120) || output.candidate_id,
       target: typeof output.target === "string" ? output.target.slice(0, 400) : "",
       activated_at: typeof output.activated_at === "string" ? output.activated_at : "",
       status: "active",
@@ -259,12 +295,18 @@ export function recordTurnSkillOutcome(exec, input, run) {
 }
 
 export function readTurnSkills(sessionId) {
-  if (typeof sessionId !== "string" || !sessionId.trim()) return [];
-  const entry = loadTurnActivity().sessions[sessionId];
-  if (!entry) return [];
-  return Object.entries(entry.turns)
-    .map(([turn, skills]) => ({ turn: Number(turn), skills: skills.map((row) => ({ ...row })) }))
-    .sort((a, b) => a.turn - b.turn);
+  try {
+    if (typeof sessionId !== "string" || !SAFE_SESSION_ID.test(sessionId)) return [];
+    const data = reconcileTurnActivity(loadTurnActivity());
+    if (!Object.hasOwn(data.sessions, sessionId)) return [];
+    const entry = data.sessions[sessionId];
+    if (!isPlainObject(entry) || !isPlainObject(entry.turns)) return [];
+    return Object.entries(entry.turns)
+      .map(([turn, skills]) => ({ turn: Number(turn), skills: skills.map((row) => ({ ...row })) }))
+      .sort((a, b) => a.turn - b.turn);
+  } catch {
+    return [];
+  }
 }
 
 function registerTurnSkillsRpc(ctx) {
