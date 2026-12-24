@@ -29,7 +29,7 @@ import {
 const execFileAsync = promisify(execFile);
 
 export const name = "dsh-skill-scout";
-export const PLUGIN_VERSION = "1.7.1";
+export const PLUGIN_VERSION = "1.7.2";
 
 export const SETTINGS_LIMITS = Object.freeze({
   minDownloads: { min: 100, max: 10_000_000 },

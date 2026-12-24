@@ -4,7 +4,7 @@ window.__ModuleLoader__.load({
     const React = require("react");
     const h = React.createElement;
 
-    const PLUGIN_VERSION = "1.7.1";
+    const PLUGIN_VERSION = "1.7.2";
     const SECTION_ID = "skill-scout";
     const TURN_SKILLS_CHANNEL = "/dsh-skill-scout-turn-skills";
     const RECOMMENDED = Object.freeze({ minDownloads: 1000, minStars: 20 });
@@ -32,7 +32,7 @@ window.__ModuleLoader__.load({
         readOnlyShort: "只读",
         readOnly: "当前配置是只读或配置服务不可用，暂时无法保存；工具栏显示的仍是本机当前值。",
         panelTitle: "门槛账本",
-        panelMeta: "本地 profile 配置",
+        ledgerHelp: "本地 profile 配置。这里设置市场候选的推荐下载量与技能级星标/点赞门槛；低于门槛的候选不会自动进入隔离审计。单次工具调用只能提高、不能降低这里的门槛。",
         downloadsLabel: "推荐下载量",
         downloadsHint: "达到该下载或安装量的候选才可能自动获得资格；推荐值 1,000。",
         downloadsUnit: "次",
@@ -57,10 +57,9 @@ window.__ModuleLoader__.load({
         saveFailed: "保存未确认写入，配置没有生效；草稿已保留，可重试。",
         invalid: "请输入 {min}–{max} 的整数",
         invalidFix: "请先修正标红的字段再保存。",
-        footerNote: "保存后插件会重新载入配置；已隔离候选和已安装技能不会被改动。",
+        footerNote: "保存后立即应用到工具校验、提示词与后台清理；已隔离候选和已安装技能不会被改动。",
         longLifeTitle: "临时技能生命周期",
-        longLifeMeta: "任务结束后保留 · 会话清理 · 长驻留",
-        longLifeDesc: "临时技能仍不会安装到技能目录。单次任务结束后会先保留一小段时间，方便在回合栏或简介页改为长驻留；会话空闲超时后自动回收，删除会话时立即清理相关记录，并保护仍在运行或仍被其他会话引用的技能。",
+        longLifeHelp: "任务结束后保留 · 会话清理 · 长驻留。临时技能仍不会安装到技能目录。单次任务结束后会先保留一小段时间，方便在回合栏或简介页改为长驻留；会话空闲超时后自动回收，删除会话时立即清理相关记录，并保护仍在运行或仍被其他会话引用的技能。",
         longStayLabel: "长驻留模式",
         longStayHint: "开启后，代理会判断长流程专业任务是否需要跨回合反复使用，并可将临时技能设为长驻留；也可在回合栏或简介页手动切换。关闭后不再允许设为长驻留。",
         longStayOn: "已开启",
@@ -167,7 +166,7 @@ window.__ModuleLoader__.load({
         readOnlyShort: "Read-only",
         readOnly: "Configuration is read-only or the form service is unavailable. Values below still reflect the active host configuration.",
         panelTitle: "Threshold ledger",
-        panelMeta: "Local profile configuration",
+        ledgerHelp: "Local profile configuration. Set the recommended downloads/installs and skill-level stars/likes floors; candidates below a floor do not automatically qualify for quarantined review. A single tool call may raise these floors but never lower them.",
         downloadsLabel: "Recommended downloads",
         downloadsHint: "A candidate needs at least this many downloads or installs to qualify automatically. Recommended: 1,000.",
         downloadsUnit: "downloads",
@@ -192,10 +191,9 @@ window.__ModuleLoader__.load({
         saveFailed: "Save was not confirmed; configuration did not change. Your draft is kept for retry.",
         invalid: "Enter a whole number from {min} to {max}",
         invalidFix: "Fix the highlighted fields before saving.",
-        footerNote: "Saving reloads the plugin configuration; quarantined candidates and installed skills are untouched.",
+        footerNote: "Saving applies immediately to tool validation, prompts and background cleanup; quarantined candidates and installed skills are untouched.",
         longLifeTitle: "Temporary skill lifecycle",
-        longLifeMeta: "Post-task retention · session cleanup · long-stay",
-        longLifeDesc: "Temporary skills are never installed into skill directories. A single-task skill is kept briefly after its task ends so it can be promoted to long-stay from the session bar or details page; an idle timeout reclaims it, deleting the session cleans its records immediately, and skills still running or referenced by another session are protected.",
+        longLifeHelp: "Post-task retention · session cleanup · long-stay. Temporary skills are never installed into skill directories. A single-task skill is kept briefly after its task ends so it can be promoted to long-stay from the session bar or details page; an idle timeout reclaims it, deleting the session cleans its records, and skills still running or referenced by another session are protected.",
         longStayLabel: "Long-stay mode",
         longStayHint: "When enabled, the agent may keep a temporary skill for a long-horizon professional task that genuinely spans multiple turns, and you can toggle it from the session bar or details page. When disabled, long-stay cannot be enabled.",
         longStayOn: "On",
@@ -577,14 +575,13 @@ window.__ModuleLoader__.load({
       .dsc-switch input:focus-visible + .dsc-switch-track { outline: 2px solid var(--dsw-alias-brand-primary, currentColor); outline-offset: 2px; }
       .dsc-switch input:disabled + .dsc-switch-track { opacity: .48; cursor: not-allowed; }
       .dsc-ttl-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .dsc-history { position: relative; overflow: visible; }
-      .dsc-history .dsc-panel-head { position: relative; overflow: visible; z-index: 5; }
-      .dsc-history-title-wrap { position: relative; display: inline-flex; align-items: center; gap: 7px; margin: -2px -4px; padding: 2px 4px; border-radius: 6px; cursor: help; outline: none; }
-      .dsc-history-title-wrap:focus-visible { box-shadow: 0 0 0 2px var(--dsw-alias-brand-primary, currentColor); }
-      .dsc-tip-mark { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 15px; height: 15px; border: 1px solid var(--dsc-strong-line); border-radius: 50%; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 10px; line-height: 1; font-weight: 600; color: var(--dsc-muted); transition: color .18s ease, border-color .18s ease, background .18s ease; }
-      .dsc-history-title-wrap:hover .dsc-tip-mark, .dsc-history-title-wrap:focus-within .dsc-tip-mark { color: var(--dsw-alias-brand-primary, currentColor); border-color: var(--dsw-alias-brand-primary, currentColor); background: color-mix(in srgb, var(--dsw-alias-brand-primary, #d99a2b) 13%, transparent); }
-      .dsc-history-tooltip { position: absolute; left: 0; top: calc(100% + 10px); z-index: 30; width: min(520px, calc(100vw - 84px)); padding: 12px 14px; border: 1px solid var(--dsc-strong-line); border-radius: 12px; background: var(--dsw-alias-bg-overlay, var(--dsw-alias-bg-base, #1f1f1f)); color: var(--dsc-text); box-shadow: 0 14px 36px rgba(0, 0, 0, .34); font-size: 12px; font-weight: 400; line-height: 1.7; letter-spacing: 0; white-space: normal; text-align: left; opacity: 0; visibility: hidden; transform: translateY(-4px); transition: opacity .18s ease, transform .18s ease, visibility .18s ease; pointer-events: none; }
-      .dsc-history-title-wrap:hover .dsc-history-tooltip, .dsc-history-title-wrap:focus-within .dsc-history-tooltip { opacity: 1; visibility: visible; transform: none; }
+      .dsc-help-title { display: inline-flex; align-items: center; flex: 0 0 auto; gap: 7px; max-width: 100%; margin: -2px -4px; padding: 2px 4px; border-radius: 6px; white-space: nowrap; cursor: help; outline: none; }
+      .dsc-help-title:focus-visible { box-shadow: 0 0 0 2px var(--dsw-alias-brand-primary, currentColor); }
+      .dsc-tip-mark { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 15px; height: 15px; border: 1px solid var(--dsc-strong-line, rgba(128, 128, 128, .42)); border-radius: 50%; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 10px; line-height: 1; font-weight: 600; color: var(--dsc-muted, var(--dsw-alias-label-secondary, inherit)); transition: color .18s ease, border-color .18s ease, background .18s ease; }
+      .dsc-help-title:hover .dsc-tip-mark, .dsc-help-title:focus-within .dsc-tip-mark { color: var(--dsw-alias-brand-primary, currentColor); border-color: var(--dsw-alias-brand-primary, currentColor); background: color-mix(in srgb, var(--dsw-alias-brand-primary, #d99a2b) 13%, transparent); }
+      .dsc-help-layer { position: fixed; inset: 0; z-index: 2147483000; pointer-events: none; }
+      .dsc-root > .dsc-help-layer { animation: none; }
+      .dsc-help-tooltip { position: fixed; z-index: 2147483000; display: block; padding: 12px 14px; border: 1px solid rgba(255, 255, 255, .18); border-radius: 12px; background: #161b18; color: #f2f5f1; box-shadow: 0 14px 36px rgba(0, 0, 0, .5); font-family: inherit; font-size: 12px; font-weight: 400; line-height: 1.7; letter-spacing: 0; white-space: normal; text-align: left; pointer-events: auto; }
       .dsc-history-body { display: grid; gap: 10px; padding: 16px 20px 20px; }
       .dsc-history-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
       .dsc-history-search { flex: 1 1 220px; min-width: 0; height: 38px; padding: 0 12px; border: 1px solid var(--dsc-strong-line); border-radius: 10px; background: var(--dsw-alias-bg-base, transparent); color: var(--dsc-text); font-size: 12px; outline: none; transition: border-color .18s ease, box-shadow .18s ease; }
@@ -660,6 +657,7 @@ window.__ModuleLoader__.load({
         .dsc-button-primary::after { content: ""; position: absolute; top: 0; bottom: 0; left: -75%; width: 45%; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .24), transparent); transform: skewX(-18deg); opacity: 0; pointer-events: none; }
         .dsc-button-primary:hover:not(:disabled)::after { opacity: 1; animation: dsc-sheen 1.1s ease-out; }
         .dsc-modal-backdrop { animation: dsc-fade-in .18s ease both; }
+        .dsc-help-tooltip { animation: dsc-tip-in .16s ease both; }
         .dsc-modal { animation: dsc-modal-in .24s cubic-bezier(.16, 1, .3, 1) both; }
         .dsc-folder-row { animation: dsc-rise .24s cubic-bezier(.16, 1, .3, 1) both; }
         .dsc-folder-row:nth-child(2) { animation-delay: 35ms; }
@@ -675,6 +673,7 @@ window.__ModuleLoader__.load({
       @keyframes dsc-breathe { 0%, 100% { opacity: 1; } 50% { opacity: .62; } }
       @keyframes dsc-sheen { from { left: -75%; } to { left: 130%; } }
       @keyframes dsc-fade-in { from { opacity: 0; } to { opacity: 1; } }
+      @keyframes dsc-tip-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
       @keyframes dsc-modal-in { from { opacity: 0; transform: translateY(10px) scale(.985); } to { opacity: 1; transform: none; } }
       @media (max-width: 640px) {
         .dsc-hero { grid-template-columns: 1fr; padding: 20px 18px 18px 22px; gap: 16px; }
@@ -793,6 +792,105 @@ window.__ModuleLoader__.load({
 
     let ReactDOM = null;
     try { ReactDOM = require("react-dom"); } catch {}
+
+    function HelpTitle(props) {
+      const [tip, setTip] = React.useState(null);
+      const closeTimer = React.useRef();
+      const focusedRef = React.useRef(false);
+      const clearTimer = () => {
+        if (closeTimer.current !== undefined) {
+          clearTimeout(closeTimer.current);
+          closeTimer.current = undefined;
+        }
+      };
+      const showTip = (event) => {
+        clearTimer();
+        const rect = event?.currentTarget?.getBoundingClientRect?.();
+        const winWidth = typeof window !== "undefined" && Number.isFinite(window.innerWidth) ? window.innerWidth : 1024;
+        const winHeight = typeof window !== "undefined" && Number.isFinite(window.innerHeight) ? window.innerHeight : 768;
+        const width = Math.min(520, Math.max(220, winWidth - 24));
+        const left = Math.max(12, Math.min(rect?.left ?? 16, winWidth - width - 12));
+        const estimated = Math.min(280, 78 + Math.ceil(String(props.help || "").length / 40) * 21 + 24);
+        let top = (rect?.bottom ?? 40) + 10;
+        if (top + estimated > winHeight - 12) top = Math.max(12, (rect?.top ?? 40) - estimated - 10);
+        const directLayer = (container) => {
+          if (!container) return null;
+          return Array.from(container.children || []).find((child) => child.classList?.contains("dsc-help-layer")) || null;
+        };
+        const trigger = event?.currentTarget;
+        const layer = directLayer(trigger?.closest?.(".dsc-root"))
+          || directLayer(trigger?.closest?.(".dsc-workspace-inner"))
+          || (typeof document !== "undefined" ? document.querySelector(".dsc-help-layer") : null);
+        setTip({ left, top, width, layer });
+      };
+      const scheduleHide = () => {
+        clearTimer();
+        closeTimer.current = setTimeout(() => {
+          closeTimer.current = undefined;
+          if (focusedRef.current) return;
+          setTip(null);
+        }, 140);
+      };
+      React.useEffect(() => () => clearTimer(), []);
+      React.useEffect(() => {
+        if (!tip) return undefined;
+        const onKey = (event) => {
+          if (event.key === "Escape") {
+            clearTimer();
+            setTip(null);
+          }
+        };
+        const hideOnScroll = () => {
+          clearTimer();
+          setTip(null);
+        };
+        if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+          window.addEventListener("keydown", onKey);
+          window.addEventListener("scroll", hideOnScroll, true);
+        }
+        return () => {
+          if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+            window.removeEventListener("keydown", onKey);
+            window.removeEventListener("scroll", hideOnScroll, true);
+          }
+        };
+      }, [tip]);
+
+      const Wrapper = props.wrapper || "span";
+      const TitleTag = props.titleTag || "span";
+      const tipId = props.tipId || "dsc-help-tooltip";
+      const trigger = h(Wrapper, {
+        className: "dsc-help-title" + (props.className ? " " + props.className : ""),
+        tabIndex: 0,
+        "aria-describedby": tip ? tipId : undefined,
+        onMouseEnter: showTip,
+        onMouseLeave: scheduleHide,
+        onFocus: (event) => {
+          focusedRef.current = true;
+          showTip(event);
+        },
+        onBlur: () => {
+          focusedRef.current = false;
+          scheduleHide();
+        },
+      },
+        h(TitleTag, { className: props.titleClass || "dsc-panel-title", id: props.titleId }, props.title),
+        h("span", { className: "dsc-tip-mark", "aria-hidden": "true" }, "i"),
+      );
+      const tooltip = tip ? h("span", {
+        id: tipId,
+        role: "tooltip",
+        className: "dsc-help-tooltip",
+        style: { left: tip.left + "px", top: tip.top + "px", width: tip.width + "px" },
+        onMouseEnter: clearTimer,
+        onMouseLeave: scheduleHide,
+      }, props.help) : null;
+      const target = tip?.layer;
+      const overlay = tooltip && target && target.isConnected && ReactDOM && typeof ReactDOM.createPortal === "function"
+        ? ReactDOM.createPortal(tooltip, target)
+        : tooltip;
+      return h(React.Fragment, null, trigger, overlay);
+    }
 
     const TURN_TAIL_CSS = `
       .dsc-tt-root {
@@ -923,7 +1021,6 @@ window.__ModuleLoader__.load({
       .dsc-workspace-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
       .dsc-workspace-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px 12px; min-width: 0; }
       .dsc-workspace-heading strong { font-size: 15px; font-weight: 650; }
-      .dsc-workspace-heading span { font-size: 12px; color: var(--dsw-alias-label-secondary, inherit); }
       @media (max-width: 640px) {
         .dsc-detail-grid { grid-template-columns: 1fr; }
         .dsc-workspace { padding: 14px 12px 32px; }
@@ -1289,8 +1386,13 @@ window.__ModuleLoader__.load({
         h("div", { className: "dsc-workspace-inner" },
           h("div", { className: "dsc-workspace-bar" },
             h("div", { className: "dsc-workspace-heading" },
-              h("strong", null, dictionary.workspaceTitle),
-              h("span", null, dictionary.workspaceSubtitle),
+              h(HelpTitle, {
+                title: dictionary.workspaceTitle,
+                help: dictionary.workspaceSubtitle,
+                tipId: "dsc-help-workspace",
+                titleTag: "strong",
+                titleClass: "dsc-workspace-title",
+              }),
             ),
             h("button", { type: "button", className: "dsc-button", onClick: closeWorkspace }, "← " + dictionary.workspaceBack),
           ),
@@ -1307,6 +1409,7 @@ window.__ModuleLoader__.load({
                 connection: props.connection,
                 showHistory: true,
               }),
+          h("div", { className: "dsc-help-layer", key: "help-layer" }),
         ),
       );
     }
@@ -1794,15 +1897,7 @@ window.__ModuleLoader__.load({
       return h("section", { className: "dsc-panel dsc-history", key: "history", "data-plugin": "skill-scout-history" },
         h("div", { className: "dsc-panel-head" },
           h("div", { className: "dsc-panel-heading" },
-            h("span", {
-              className: "dsc-history-title-wrap",
-              tabIndex: 0,
-              "aria-describedby": "dsc-history-help",
-            },
-              h("span", { className: "dsc-panel-title" }, dictionary.historyTitle),
-              h("span", { className: "dsc-tip-mark", "aria-hidden": "true" }, "i"),
-              h("span", { className: "dsc-history-tooltip", id: "dsc-history-help", role: "tooltip" }, dictionary.historyHelp),
-            ),
+            h(HelpTitle, { title: dictionary.historyTitle, help: dictionary.historyHelp, tipId: "dsc-help-history" }),
           ),
         ),
         h("div", { className: "dsc-history-body" },
@@ -1940,8 +2035,15 @@ window.__ModuleLoader__.load({
       const hero = h("header", { className: "dsc-hero", key: "hero" },
         h("div", { className: "dsc-hero-main" },
           h("p", { className: "dsc-eyebrow" }, h("span", { className: "dsc-mark" }, mark(16)), h("span", null, t("eyebrow"))),
-          h("h2", { className: "dsc-title", id: "dsc-settings-title" }, t("title")),
-          h("p", { className: "dsc-subtitle" }, t("subtitle")),
+          h(HelpTitle, {
+            wrapper: "div",
+            titleTag: "h2",
+            titleClass: "dsc-title",
+            titleId: "dsc-settings-title",
+            tipId: "dsc-help-hero",
+            title: t("title"),
+            help: t("subtitle"),
+          }),
         ),
         h("div", { className: "dsc-version", key: "version" },
           h("small", null, t("versionLabel")),
@@ -1964,6 +2066,7 @@ window.__ModuleLoader__.load({
             h("span", { className: "dsc-skeleton", "aria-hidden": "true" }),
             h("span", null, t("loading")),
           ),
+          h("div", { className: "dsc-help-layer", key: "help-layer" }),
         );
       }
 
@@ -1974,8 +2077,7 @@ window.__ModuleLoader__.load({
         h("section", { className: "dsc-panel", key: "ledger" },
           h("div", { className: "dsc-panel-head" },
             h("div", { className: "dsc-panel-heading" },
-              h("span", { className: "dsc-panel-title" }, t("panelTitle")),
-              h("span", { className: "dsc-panel-meta" }, t("panelMeta")),
+              h(HelpTitle, { title: t("panelTitle"), help: t("ledgerHelp"), tipId: "dsc-help-ledger" }),
             ),
             h("span", { className: "dsc-state", "data-live": writable ? "true" : "false", title: writable ? t("enabled") : t("readOnlyShort") },
               h("span", { className: "dsc-dot", "aria-hidden": "true" }),
@@ -2056,8 +2158,7 @@ window.__ModuleLoader__.load({
         h("section", { className: "dsc-panel", key: "lifecycle" },
           h("div", { className: "dsc-panel-head" },
             h("div", { className: "dsc-panel-heading" },
-              h("span", { className: "dsc-panel-title" }, t("longLifeTitle")),
-              h("span", { className: "dsc-panel-meta" }, t("longLifeMeta")),
+              h(HelpTitle, { title: t("longLifeTitle"), help: t("longLifeHelp"), tipId: "dsc-help-lifecycle" }),
             ),
           ),
           h("div", { className: "dsc-switch-row" },
@@ -2085,7 +2186,6 @@ window.__ModuleLoader__.load({
               h("span", { className: "dsc-switch-track", "aria-hidden": "true" }),
             ),
           ),
-          h("p", { className: "dsc-hint", style: { padding: "14px 20px 0", margin: 0 } }, t("longLifeDesc")),
           h("div", { className: "dsc-ttl-grid" },
             h("div", { className: "dsc-field" },
               h("label", { className: "dsc-field-label", htmlFor: "dsc-temp-ttl" }, h("span", null, t("ttlShortLabel"))),
@@ -2142,6 +2242,7 @@ window.__ModuleLoader__.load({
             updateDraft({ longStayEnabled: true });
           },
         }) : null,
+        h("div", { className: "dsc-help-layer", key: "help-layer" }),
       );
     }
 

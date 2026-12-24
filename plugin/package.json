@@ -1,6 +1,6 @@
 {
   "name": "dsh-skill-scout",
-  "version": "1.7.1",
+  "version": "1.7.2",
   "private": false,
   "license": "MIT",
   "description": "Skill Scout for DeepSeek Harness: installed-first skill routing, audited marketplace discovery, quarantine, temporary or opt-in long-stay use with risk confirmation, post-task retention, verified lifecycle cleanup and folder-style workspace/session local activation history.",
