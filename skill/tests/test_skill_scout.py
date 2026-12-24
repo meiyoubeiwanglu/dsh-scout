@@ -382,6 +382,34 @@ class TaskRoutingAndRankingTests(unittest.TestCase):
         self.assertIn("data", r2["categories"])
         self.assertLessEqual(len(r2["suggested_queries"]), 4)
 
+    def test_route_expanded_market_topics(self) -> None:
+        cases = [
+            ("帮我设计一个科技感的海报和logo", "design"),
+            ("根据这些照片生成一组产品图并做OCR识别", "image"),
+            ("帮我剪辑一条竖屏短视频，加上字幕和配音", "video"),
+            ("帮我把这段录音转写成文稿并生成语音摘要", "audio"),
+            ("帮公众号写一篇文案并做SEO优化", "writing"),
+            ("帮我写一篇小红书营销文案", "marketing"),
+            ("帮我做一份行业市场研究报告和竞品分析", "research"),
+            ("设计一门Python入门课程，包含教案和练习题", "coding"),
+            ("分析这份财报并评估投资价值", "finance"),
+            ("帮我审查这份合同的风险条款", "legal"),
+            ("帮我做一个浏览器自动化脚本，自动填写表单并抓取数据", "coding"),
+            ("优化这个MySQL数据库的慢查询和索引", "database"),
+            ("帮我整理压缩会话上下文并归档到知识库", "memory-context"),
+            ("帮我用Git管理项目分支并解决合并冲突", "coding"),
+        ]
+        for task, expected in cases:
+            with self.subTest(task=task):
+                r = ss.route_task(task)
+                self.assertTrue(r["needs_skill"])
+                self.assertIn(expected, r["categories"])
+                self.assertGreaterEqual(len(r["keywords"]), 3)
+                self.assertTrue(1 <= len(r["suggested_queries"]) <= 4)
+        for task in ["推荐几款海报设计软件", "什么是数据库索引", "如何设计一个logo"]:
+            with self.subTest(task=task):
+                self.assertFalse(ss.route_task(task)["needs_skill"])
+
     def test_search_applies_ptt_alias_before_network_and_ranks_popularity_and_quality(self) -> None:
         def cand(cid: str, downloads: int, stars: int, *, eligible: bool = True, queries: list[str] | None = None) -> dict:
             return {

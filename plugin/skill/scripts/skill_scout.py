@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 SCHEMA_VERSION = 1
 USER_AGENT = f"skill-scout/{VERSION} (local skill safety helper)"
 DEFAULT_TIMEOUT = 25
@@ -414,15 +414,15 @@ _TASK_ROUTES: list[dict[str, Any]] = [
         "artifact": r"(?i)(?<![a-z])(?:pptx?|powerpoint|slides?|slide\s*deck|presentation)(?![a-z])|幻灯片|演示文稿|演示文档|路演材料|汇报材料|培训课件|课件",
         "action": r"(?i)(?:写|做|制作|生成|创建|设计|排版|整理|优化|美化|转换|导出|起草|准备|修改|添加|合并|拆分|提炼|总结|汇报|present|create|make|design|build|generate|write|prepare|convert|format|edit|improve)",
         "queries": ["ppt", "presentation", "slides"],
-        "keywords": ["ppt", "presentation", "slides", "powerpoint", "幻灯片", "演示文稿"],
+        "keywords": ["ppt", "presentation", "slides", "powerpoint", "slide deck", "幻灯片", "演示文稿", "路演"],
     },
     {
         "id": "spreadsheet",
         "label": "电子表格（Excel）",
         "artifact": r"(?i)(?<![a-z])(?:excel|xlsx?|csv|spreadsheet|wps)(?![a-z])|电子表格|表格|工作表|数据表|透视表|报表",
-        "action": r"(?i)(?:做|制作|创建|生成|整理|分析|处理|清洗|汇总|统计|格式化|排版|转换|合并|拆分|修改|优化|设置|公式|函数|图表|可视|build|create|make|format|analy[sz]e|process|clean|aggregate|convert|edit|chart|plot)",
-        "queries": ["excel", "spreadsheet", "xlsx"],
-        "keywords": ["excel", "spreadsheet", "xlsx", "csv", "表格", "数据透视表"],
+        "action": r"(?i)(?:做|制作|创建|生成|整理|分析|处理|清洗|汇总|统计|格式化|排版|转换|合并|拆分|修改|优化|设置|公式|函数|图表|可视|自动化|build|create|make|format|analy[sz]e|process|clean|aggregate|convert|edit|chart|plot|automate)",
+        "queries": ["excel", "spreadsheet", "xlsx", "excel automation"],
+        "keywords": ["excel", "spreadsheet", "xlsx", "csv", "excel automation", "数据透视表", "表格自动化", "图表"],
     },
     {
         "id": "pdf",
@@ -435,10 +435,10 @@ _TASK_ROUTES: list[dict[str, Any]] = [
     {
         "id": "document",
         "label": "文档（Word）",
-        "artifact": r"(?i)(?<![a-z])(?:word|docx?|document|report|paper|resume|contract)(?![a-z])|文档|公文|标书|论文|合同|简历|说明书|报告",
+        "artifact": r"(?i)(?<![a-z])(?:word|docx?|document|report|paper|resume|contract|memo|proposal)(?![a-z])|文档|公文|标书|论文|合同|简历|说明书|报告|工作汇报|项目汇报|工作报告|日报|周报|月报",
         "action": r"(?i)(?:写|撰写|起草|生成|创建|做|制作|排版|整理|润色|改写|校对|修改|优化|格式化|转换|导出|总结|write|create|make|draft|format|edit|proofread|rewrite|optimize|convert|generate)",
         "queries": ["word document", "docx", "document"],
-        "keywords": ["word", "docx", "document", "report", "文档", "排版"],
+        "keywords": ["word", "docx", "document", "report", "proposal", "memo", "文档", "排版", "公文", "论文"],
     },
     {
         "id": "game",
@@ -446,15 +446,15 @@ _TASK_ROUTES: list[dict[str, Any]] = [
         "artifact": r"(?i)(?<![a-z])(?:games?|unity|unreal|godot|pygame|phaser)(?![a-z])|游戏|小游戏",
         "action": r"(?i)(?:开发|制作|做|写|编写|编程|设计|实现|策划|创造|build|make|create|develop|design|program)",
         "queries": ["game development", "game programming", "game design"],
-        "keywords": ["game development", "game programming", "game design", "unity", "godot", "游戏"],
+        "keywords": ["game development", "game programming", "game design", "unity", "godot", "pygame", "游戏"],
     },
     {
         "id": "coding",
         "label": "编程开发",
-        "artifact": r"(?i)(?<![a-z])(?:python|javascript|typescript|java|golang|rust|c\+\+|c#|node\.?js|react|vue|frontend|backend|code|program|script|app|website|web\s*app|software|algorithm|bug)(?![a-z])|程序|代码|脚本|网页|网站|应用|软件|系统|插件|接口|算法|爬虫|游戏",
-        "action": r"(?i)(?:写|编写|开发|设计|实现|搭建|重构|调试|修复|优化|测试|审查|部署|生成|创建|做|build|make|write|develop|implement|debug|refactor|fix|optimi[sz]e|create|design|test|review|deploy)",
-        "queries": ["coding", "programming", "software development"],
-        "keywords": ["coding", "programming", "software development", "debugging", "code review", "编程", "代码"],
+        "artifact": r"(?i)(?<![a-z])(?:python|javascript|typescript|java|golang|rust|c\+\+|c#|node\.?js|react|vue|frontend|backend|code|program|script|app|website|web\s*app|software|algorithm|bug|git|docker|kubernetes|devops|ci/cd|unit\s*test|integration\s*test|e2e|rest\s*api)(?![a-z])|程序|代码|脚本|网页|网站|应用|软件|系统|插件|接口|算法|爬虫|游戏|单元测试|集成测试|端到端测试|API接口|API开发|API测试",
+        "action": r"(?i)(?:写|编写|开发|设计|实现|搭建|重构|调试|修复|优化|测试|审查|部署|生成|创建|做|管理|整理|合并|提交|回滚|build|make|write|develop|implement|debug|refactor|fix|optimi[sz]e|create|design|test|review|deploy|commit|merge|rebase|manage)",
+        "queries": ["coding", "programming", "software development", "git"],
+        "keywords": ["coding", "programming", "software development", "debugging", "code review", "git", "api", "devops", "testing", "编程", "代码", "重构"],
     },
     {
         "id": "files",
@@ -470,9 +470,113 @@ _TASK_ROUTES: list[dict[str, Any]] = [
         "id": "data",
         "label": "数据分析与处理",
         "artifact": r"(?i)(?<![a-z])(?:data|dataset|datasets|logs?)(?![a-z])|数据|数据集|日志",
-        "action": r"(?i)(?:分析|处理|清洗|可视化|统计|汇总|整理|挖掘|建模|对比|爬取|抓取|聚合|analy[sz]e|process|clean|visuali[sz]e|statistic|aggregate|mine|model|crawl|scrape|summari[sz]e|plot)",
-        "queries": ["data analysis", "data visualization", "data cleaning"],
-        "keywords": ["data analysis", "data visualization", "data cleaning", "数据分析", "数据清洗"],
+        "action": r"(?i)(?:分析|处理|清洗|可视化|统计|汇总|整理|挖掘|建模|对比|爬取|抓取|聚合|生成|制作|做|设计|搭建|建立|展示|监控|analy[sz]e|process|clean|visuali[sz]e|statistic|aggregate|mine|model|crawl|scrape|summari[sz]e|plot|create|build|design|generate|monitor|present)",
+        "queries": ["data analysis", "data visualization", "data cleaning", "data dashboard"],
+        "keywords": ["data analysis", "data visualization", "data cleaning", "dashboard", "bi", "data storytelling", "数据分析", "数据清洗", "数据看板"],
+    },
+    {
+        "id": "design",
+        "label": "视觉与 UI 设计",
+        "artifact": r"(?i)(?<![a-z])(?:ui|ux|logo|poster|cover|wireframe|prototype|branding|graphic\s*design|design\s*system)(?![a-z])|海报|封面图|封面设计|标志设计|品牌视觉|品牌设计|界面设计|视觉设计|平面设计|版式设计|原型设计|线框图|图标设计|配色方案|设计规范|网站设计|页面设计",
+        "action": r"(?i)(?:设计|制作|做|生成|创建|绘制|改版|重设计|优化|美化|评审|检查|规范|排版|配色|design|create|make|build|redraw|redesign|review|improve|optimi[sz]e|generate|draw|prototype)",
+        "queries": ["ui ux design", "graphic design", "web design"],
+        "keywords": ["ui", "ux", "graphic design", "web design", "poster", "cover", "logo", "wireframe", "prototype", "design system", "branding", "视觉设计", "海报", "封面"],
+    },
+    {
+        "id": "image",
+        "label": "图像生成与处理",
+        "artifact": r"(?i)(?<![a-z])(?:images?|photos?|pictures?|ocr|comfyui|seedream|midjourney|dall-?e|stable\s*diffusion)(?![a-z])|图片|图像|照片|截图|扫描件|图像识别|文字识别|抠图|修图|文生图|图生图|图片生成|图像生成|插图|配图",
+        "action": r"(?i)(?:生成|制作|创建|编辑|处理|优化|识别|提取|转换|压缩|放大|修复|去背景|抠图|修图|描述|分析|转成|重建|generate|create|edit|process|optimi[sz]e|upscale|extract|convert|recognize|describe|rebuild)",
+        "queries": ["image generation", "image editing", "ocr"],
+        "keywords": ["image generation", "image editing", "ocr", "comfyui", "text to image", "image to image", "图像生成", "图片编辑", "文字识别", "文生图"],
+    },
+    {
+        "id": "video",
+        "label": "视频生成与剪辑",
+        "artifact": r"(?i)(?<![a-z])(?:videos?|vlog|remotion|hyperframes|ffmpeg|movie|reels?|shorts)(?![a-z])|视频|短视频|宣传片|片头|混剪|分镜|视频号|视频脚本|字幕|影视",
+        "action": r"(?i)(?:生成|制作|剪辑|编辑|处理|优化|压缩|转码|加字幕|提取字幕|字幕翻译|字幕烧录|配音|混剪|合成|导出|拆解|复刻|拍摄|设计|写|分析|翻译|render|create|make|edit|generate|process|optimi[sz]e|compress|transcode|subtitle|caption|produce|cut|remix|analy[sz]e|translate)",
+        "queries": ["video editing", "video generation", "video production"],
+        "keywords": ["video editing", "video generation", "video production", "remotion", "hyperframes", "ffmpeg", "subtitle", "短视频", "视频剪辑", "分镜"],
+    },
+    {
+        "id": "audio",
+        "label": "音频、配音与音乐",
+        "artifact": r"(?i)(?<![a-z])(?:audio|music|voice|voiceover|podcast|audiobook|tts|asr|transcription|speech)(?![a-z])|音频|语音|配音|音乐|有声书|播客|录音|语音合成|语音识别|音频转写",
+        "action": r"(?i)(?:生成|制作|创作|编辑|剪辑|处理|转写|转录|识别|合成|配音|加字幕|提取|转换|混音|降噪|作曲|编曲|翻译|generate|create|compose|edit|process|transcribe|synthesi[sz]e|convert|mix|dub|translate|recognize)",
+        "queries": ["audio editing", "music generation", "speech transcription"],
+        "keywords": ["audio editing", "music generation", "speech transcription", "tts", "asr", "voiceover", "podcast", "audiobook", "音频", "配音", "音乐", "有声书"],
+    },
+    {
+        "id": "writing",
+        "label": "写作、文案与润色",
+        "artifact": r"(?i)(?<![a-z])(?:articles?|essays?|blogs?|copywriting|copy|prose|newsletters?|emails?|resumes?|thesis|proposals?|memos?|novels?|stories)(?![a-z])|文案|文章|稿件|散文|小说|故事|剧本|公文|投标文件|标书|论文|简历|求职信|新闻稿|公众号文章|博客|邮件|周报|日报|月报|工作总结|演讲稿|发言稿",
+        "action": r"(?i)(?:写|撰写|起草|润色|改写|扩写|续写|校对|修改|优化|生成|创作|打磨|改稿|write|draft|edit|rewrite|proofread|polish|generate|compose|create|revise)",
+        "queries": ["copywriting", "writing", "editing"],
+        "keywords": ["copywriting", "writing", "editing", "proofreading", "official writing", "thesis", "文案", "公文写作", "论文写作", "润色"],
+    },
+    {
+        "id": "marketing",
+        "label": "营销、SEO 与社媒运营",
+        "artifact": r"(?i)(?<![a-z])(?:marketing|seo|social\s*media|instagram|facebook|twitter|linkedin|tiktok|newsletter|campaign|growth|brand)(?![a-z])|营销|市场推广|品牌推广|品牌营销|内容营销|搜索优化|广告|广告投放|投放|社交媒体|小红书|抖音|微博|公众号运营|增长|转化率|竞品|私域",
+        "action": r"(?i)(?:策划|制定|优化|写|撰写|生成|分析|审计|投放|推广|运营|增长|复盘|报告|设计|计划|方案|研究|plan|create|write|optimi[sz]e|analy[sz]e|audit|run|manage|grow|generate|design|review)",
+        "queries": ["marketing", "seo", "social media"],
+        "keywords": ["marketing", "seo", "social media", "content marketing", "campaign", "growth", "小红书", "抖音", "公众号", "社媒运营"],
+    },
+    {
+        "id": "research",
+        "label": "深度研究与行业分析",
+        "artifact": r"(?i)(?<![a-z])(?:research|literature\s*review|market\s*research|competitive\s*analysis|due\s*diligence|survey)(?![a-z])|研究报告|市场研究|行业研究|竞品分析|文献综述|学术研究|深度研究|调研|研究课题|可行性研究",
+        "action": r"(?i)(?:研究|调研|分析|综述|评估|撰写|写|做|开展|整理|检索|investigat|research|analyz|review|survey|evaluate|write|conduct)",
+        "queries": ["research", "market research", "literature review"],
+        "keywords": ["research", "market research", "literature review", "competitive analysis", "deep research", "调研", "竞品分析", "文献综述"],
+    },
+    {
+        "id": "education",
+        "label": "教育、课程与辅导",
+        "artifact": r"(?i)(?<![a-z])(?:lesson\s*plans?|course\s*design|curricul(?:um|a)|tutoring|study\s*plans?|flashcards?|quiz)(?![a-z])|课程设计|教案|课件|培训方案|学习计划|教学|辅导|备课|题库|练习题|考试题|课程|网课|教材",
+        "action": r"(?i)(?:设计|制作|编写|制定|规划|生成|出题|备课|辅导|学习|开发|写|准备|create|design|make|plan|generate|build|prepare|teach)",
+        "queries": ["education", "lesson plan", "course design"],
+        "keywords": ["education", "lesson plan", "course design", "tutoring", "study plan", "备课", "教案", "课程设计", "课件"],
+    },
+    {
+        "id": "finance",
+        "label": "金融、财务与投资",
+        "artifact": r"(?i)(?<![a-z])(?:stocks?|etfs?|crypto|forex|portfolio|invoices?|accounting|budget|tax|finance|financial\s+model)(?![a-z])|股票|基金|加密货币|外汇|财报|财务报表|会计|记账|预算|税务|投资|理财|估值|财务模型|发票|报销|财务分析|收支|资产负债表|利润表|现金流量表",
+        "action": r"(?i)(?:分析|评估|生成|制作|整理|计算|预测|建模|优化|管理|核对|追踪|查询|投资|做|写|设计|plan|review|analyz|evaluate|model|forecast|track|calculate|manage|query|create|build|generate|optimi[sz]e)",
+        "queries": ["finance", "financial analysis", "investment"],
+        "keywords": ["finance", "financial analysis", "investment", "stock", "crypto", "accounting", "budget", "财报", "股票", "基金", "记账", "投资"],
+    },
+    {
+        "id": "legal",
+        "label": "法律、合同与合规",
+        "artifact": r"(?i)(?<![a-z])(?:contracts?|legal|compliance|litigation|patents?|gdpr|terms\s+of\s+service|privacy\s+policy)(?![a-z])|合同|法律|法务|诉讼|条款|合规|知识产权|专利|劳动法|隐私政策|协议审查|法律文书",
+        "action": r"(?i)(?:审查|审核|审阅|审|起草|撰写|写|修改|分析|评估|风险|制定|核对|咨询|review|draft|analyz|check|audit|advise|write|evaluate|revise)",
+        "queries": ["legal", "contract review", "compliance"],
+        "keywords": ["legal", "contract review", "compliance", "patent", "litigation", "privacy policy", "合同审查", "法律", "合规"],
+    },
+    {
+        "id": "automation",
+        "label": "浏览器与工作流自动化",
+        "artifact": r"(?i)(?<![a-z])(?:automation|workflows?|rpa|browser\s+automation|web\s+scraping|scrap(?:e|ing|er)|crawlers?|playwright|puppeteer|selenium|form\s+filling|scheduled\s+tasks?|computer\s+use)(?![a-z])|自动化|工作流|浏览器自动化|网页自动化|爬虫|网页采集|数据抓取|自动填表|表单填写|批量操作|桌面自动化|定时任务|远程控制",
+        "action": r"(?i)(?:自动化|自动|抓取|爬取|填写|填表|操作|批量|生成|搭建|设计|编写|开发|运行|监控|采集|提取|处理|做|写|配置|执行|automate|scrape|crawl|fill|run|build|create|design|extract|monitor|collect|configure|execute)",
+        "queries": ["automation", "browser automation", "web scraping"],
+        "keywords": ["automation", "browser automation", "web scraping", "playwright", "puppeteer", "rpa", "workflow", "computer use", "浏览器自动化", "爬虫", "工作流", "自动填表"],
+    },
+    {
+        "id": "database",
+        "label": "数据库与 SQL",
+        "artifact": r"(?i)(?<![a-z])(?:sql|mysql|postgres(?:ql)?|sqlite|redis|mongodb|database|schema|index(?:es)?)(?![a-z])|数据库|数据库表|表结构|索引设计|查询优化|数据仓库|etl",
+        "action": r"(?i)(?:设计|创建|查询|优化|调优|迁移|修复|分析|调试|生成|写|改|管理|备份|恢复|建表|建索引|审查|sql|query|optimi[sz]e|tune|migrate|design|create|fix|analyz|debug|manage|backup|restore|review)",
+        "queries": ["database", "sql", "database tuning"],
+        "keywords": ["database", "sql", "database tuning", "mysql", "postgresql", "redis", "schema", "migration", "数据库", "查询优化", "索引"],
+    },
+    {
+        "id": "memory-context",
+        "label": "记忆、上下文与知识库",
+        "artifact": r"(?i)(?<![a-z])(?:memory|context\s+window|knowledge\s+base|session\s+archive|subagents?|agent\s+workflows?)(?![a-z])|记忆|上下文|知识库|会话记录|聊天记录|会话归档|子代理|agent工作流",
+        "action": r"(?i)(?:管理|整理|压缩|归档|检索|搜索|总结|构建|建立|配置|迁移|备份|清理|维护|优化|manage|organi[sz]e|compress|archive|search|summari[sz]e|build|configure|migrate|backup|clean|maintain|optimi[sz]e)",
+        "queries": ["memory management", "context management", "knowledge base"],
+        "keywords": ["memory", "context", "knowledge base", "session archive", "subagent", "记忆", "上下文", "知识库", "会话归档"],
     },
 ]
 
@@ -564,7 +668,7 @@ def route_task(task: str) -> dict[str, Any]:
         queries: list[str] = []
         # Interleave queries from matched categories so a combined task (e.g.
         # Excel + data analysis) keeps both aspects represented within 4 queries.
-        for index in range(3):
+        for index in range(4):
             for item in matched:
                 if index < len(item["queries"]):
                     q = item["queries"][index]
