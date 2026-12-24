@@ -4,9 +4,9 @@ window.__ModuleLoader__.load({
     const React = require("react");
     const h = React.createElement;
 
-    const PLUGIN_VERSION = "1.5.1";
+    const PLUGIN_VERSION = "1.5.2";
     const SECTION_ID = "skill-scout";
-    const TURN_SKILLS_CHANNEL = "/dsh-skill-scout/turn-skills";
+    const TURN_SKILLS_CHANNEL = "/dsh-skill-scout-turn-skills";
     const RECOMMENDED = Object.freeze({ minDownloads: 1000, minStars: 20 });
     const LIMITS = Object.freeze({
       minDownloads: { min: 100, max: 10_000_000 },

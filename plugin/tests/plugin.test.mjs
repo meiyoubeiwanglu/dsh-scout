@@ -43,6 +43,8 @@ function makeFakeCtx() {
     connection: {
       rpc: {
         handle(channel, handler) {
+          assert.match(channel, /^\/[A-Za-z0-9._~-]+$/);
+          assert.notEqual(channel, "/api");
           rpcHandlers.set(channel, handler);
         },
       },
@@ -106,6 +108,8 @@ test("apply registers runtime skill, native tool, and routing guidance", () => {
   assert.match(ctx.sections.get("skill-scout-routing").text, /ptt/);
   assert.match(ctx.sections.get("skill-scout-routing").text, /recommendation\.score/);
   assert.equal(typeof ctx.rpcHandlers.get(TURN_SKILLS_CHANNEL), "function");
+  assert.match(TURN_SKILLS_CHANNEL, /^\/[A-Za-z0-9._~-]+$/);
+  assert.notEqual(TURN_SKILLS_CHANNEL, "/api");
 });
 
 test("frontmatter parsing produces clean runtime skill content", () => {
@@ -448,6 +452,7 @@ test("turn-tail component renders RPC envelope rows for a closed turn", async ()
     const fakeConnection = {
       rpc: {
         async call(channel, endpoint, payload) {
+          assert.match(channel, /^\/[A-Za-z0-9._~-]+$/);
           rpcCalls.push({ channel, endpoint, payload });
           return { ok: true, value: { turns: [{ turn: 26, skills: [row] }] } };
         },
@@ -474,7 +479,7 @@ test("turn-tail component renders RPC envelope rows for a closed turn", async ()
     cursor = 0;
     const tree = tail.component(props);
     assert.equal(rpcCalls.length, 1);
-    assert.equal(rpcCalls[0].channel, "/dsh-skill-scout/turn-skills");
+    assert.equal(rpcCalls[0].channel, TURN_SKILLS_CHANNEL);
     assert.deepEqual(rpcCalls[0].payload, { sessionId: "session-demo" });
     assert.equal(tree.props["data-plugin"], "skill-scout");
     const text = treeText(tree);

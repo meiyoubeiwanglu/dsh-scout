@@ -1,4 +1,4 @@
-# Skill Scout 插件 1.5.1
+# Skill Scout 插件 1.5.2
 
 为 DeepSeek Harness 提供“先已装、后市场、审计后单任务临时试用”的能力路由。插件同时注册：
 
@@ -14,14 +14,14 @@
 
 - **推荐下载量**：整数，100–10,000,000，默认 1,000。
 - **推荐星标 / 点赞**：整数，0–1,000,000，默认 20；设为 0 表示只按下载量判断。
-- 设置页标题牌和工具结果始终显示当前插件版本（`v1.5.1`），不提供隐藏开关。
+- 设置页标题牌和工具结果始终显示当前插件版本（`v1.5.2`），不提供隐藏开关。
 - 页面实时显示「当前草稿门槛」与是否低于/高于推荐值；提供保存、放弃更改、恢复推荐值、只读/错误/成功状态。
 
 保存通过 DSH `configForms` 写入当前 profile 的配置并重载插件；工具参数 schema、系统提示中的当前门槛与 Python 子进程环境变量同步更新。单次工具调用或 CLI 参数仍只能提高当前门槛，不能低于设置页里的值。
 
 ## 回合尾部临时技能栏
 
-插件向 `conversation.chat.turnTail` 槽位注册 `skill-scout/temporary-skills`（order 110），与 `dsh-mnemon` 的「本回合技能」并列显示。`skill_scout activate` 成功后，宿主按当前会话与回合记录临时技能的显示名、来源和激活时间；`cleanup` 后历史条目仍保留在该回合尾部，状态变为「已清理」。记录保存在 `~/.dsh/skill-scout/turn-skills.json`（可用 `SKILL_SCOUT_HOME` 重定向），客户端通过 `/dsh-skill-scout/turn-skills` 只读 RPC 获取当前会话记录。未使用临时技能的回合不会渲染该条目。
+插件向 `conversation.chat.turnTail` 槽位注册 `skill-scout/temporary-skills`（order 110），与 `dsh-mnemon` 的「本回合技能」并列显示。`skill_scout activate` 成功后，宿主按当前会话与回合记录临时技能的显示名、来源和激活时间；`cleanup` 后历史条目仍保留在该回合尾部，状态变为「已清理」。记录保存在 `~/.dsh/skill-scout/turn-skills.json`（可用 `SKILL_SCOUT_HOME` 重定向），客户端通过 `/dsh-skill-scout-turn-skills` 只读 RPC 获取当前会话记录。未使用临时技能的回合不会渲染该条目。
 
 ## 使用
 

@@ -9,7 +9,7 @@ import z from "@deepseek-ai/schemastery";
 const execFileAsync = promisify(execFile);
 
 export const name = "dsh-skill-scout";
-export const PLUGIN_VERSION = "1.5.1";
+export const PLUGIN_VERSION = "1.5.2";
 
 export const SETTINGS_LIMITS = Object.freeze({
   minDownloads: { min: 100, max: 10_000_000 },
@@ -125,7 +125,7 @@ function isPlainObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-export const TURN_SKILLS_CHANNEL = "/dsh-skill-scout/turn-skills";
+export const TURN_SKILLS_CHANNEL = "/dsh-skill-scout-turn-skills";
 const TURN_SKILLS_FILE = "turn-skills.json";
 const MAX_TURNS_PER_SESSION = 120;
 const MAX_ACTIVITY_SESSIONS = 80;
