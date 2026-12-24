@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,6 +14,7 @@ import {
   ToolValidationError,
   apply,
   buildPythonArgs,
+  cleanupSessionActivity,
   currentTurnForExec,
   formatToolResult,
   makeRoutingGuidance,
@@ -22,7 +23,10 @@ import {
   parseSkillDescription,
   readTurnSkills,
   recordTurnSkillOutcome,
+  resolveSkillInfo,
+  setSkillMode,
   stripFrontmatter,
+  sweepExpiredActivity,
   validateToolArgs,
 } from "../index.js";
 
@@ -101,12 +105,14 @@ test("apply registers runtime skill, native tool, and routing guidance", () => {
   assert.equal(tool.parameters.required[0], "command");
   assert.deepEqual(tool.parameters.properties.command.enum.includes("inspect"), true);
   assert.deepEqual(tool.parameters.properties.command.enum.includes("route"), true);
-  assert.equal(tool.parameters.properties.min_downloads.minimum, 1000);
-  assert.equal(tool.parameters.properties.min_endorsements.minimum, 20);
-  assert.match(ctx.sections.get("skill-scout-routing").text, /installed skills already cover/);
-  assert.match(ctx.sections.get("skill-scout-routing").text, /Skip skill discovery/);
-  assert.match(ctx.sections.get("skill-scout-routing").text, /ptt/);
-  assert.match(ctx.sections.get("skill-scout-routing").text, /recommendation\.score/);
+  assert.equal(tool.parameters.properties.min_downloads.minimum, SETTINGS_LIMITS.minDownloads.min);
+  assert.equal(tool.parameters.properties.min_endorsements.minimum, SETTINGS_LIMITS.minStars.min);
+  const guidance = ctx.sections.get("skill-scout-routing").text;
+  const guidanceText = typeof guidance === "function" ? guidance({}) : guidance;
+  assert.match(guidanceText, /installed skills already cover/);
+  assert.match(guidanceText, /Skip skill discovery/);
+  assert.match(guidanceText, /ptt/);
+  assert.match(guidanceText, /recommendation\.score/);
   assert.equal(typeof ctx.rpcHandlers.get(TURN_SKILLS_CHANNEL), "function");
   assert.match(TURN_SKILLS_CHANNEL, /^\/[A-Za-z0-9._~-]+$/);
   assert.notEqual(TURN_SKILLS_CHANNEL, "/api");
@@ -120,29 +126,55 @@ test("frontmatter parsing produces clean runtime skill content", () => {
 });
 
 test("Config schema and normalizeConfig enforce bounded settings", () => {
-  assert.deepEqual(Config({}), DEFAULT_SETTINGS);
-  assert.deepEqual(Config({ minDownloads: 500, minStars: 5 }), {
+  assert.deepEqual(normalizeConfig(Config({})), DEFAULT_SETTINGS);
+  assert.deepEqual(normalizeConfig(Config({ minDownloads: 500, minStars: 5 })), {
     minDownloads: 500,
     minStars: 5,
+    longStayEnabled: false,
+    tempTtlMinutes: 30,
+    longStayTtlMinutes: 1440,
   });
   assert.throws(() => Config({ minDownloads: SETTINGS_LIMITS.minDownloads.min - 1 }));
   assert.throws(() => Config({ minStars: -1 }));
   assert.throws(() => Config({ minStars: SETTINGS_LIMITS.minStars.max + 1 }));
+  assert.throws(() => Config({ tempTtlMinutes: 0 }));
+  assert.throws(() => Config({ tempTtlMinutes: 1441 }));
+  assert.throws(() => Config({ longStayTtlMinutes: 4 }));
+  assert.throws(() => Config({ longStayTtlMinutes: 43_201 }));
   assert.deepEqual(
     normalizeConfig({ minDownloads: 1, minStars: -5 }),
-    { minDownloads: SETTINGS_LIMITS.minDownloads.min, minStars: SETTINGS_LIMITS.minStars.min },
+    {
+      minDownloads: SETTINGS_LIMITS.minDownloads.min,
+      minStars: SETTINGS_LIMITS.minStars.min,
+      longStayEnabled: false,
+      tempTtlMinutes: DEFAULT_SETTINGS.tempTtlMinutes,
+      longStayTtlMinutes: DEFAULT_SETTINGS.longStayTtlMinutes,
+    },
   );
   assert.deepEqual(normalizeConfig({ minDownloads: 999_999_999, minStars: 999_999_999 }), {
     minDownloads: SETTINGS_LIMITS.minDownloads.max,
     minStars: SETTINGS_LIMITS.minStars.max,
+    longStayEnabled: false,
+    tempTtlMinutes: DEFAULT_SETTINGS.tempTtlMinutes,
+    longStayTtlMinutes: DEFAULT_SETTINGS.longStayTtlMinutes,
   });
+  assert.deepEqual(
+    normalizeConfig({ longStayEnabled: true, tempTtlMinutes: 99999, longStayTtlMinutes: 0 }),
+    {
+      minDownloads: DEFAULT_SETTINGS.minDownloads,
+      minStars: DEFAULT_SETTINGS.minStars,
+      longStayEnabled: true,
+      tempTtlMinutes: SETTINGS_LIMITS.tempTtlMinutes.max,
+      longStayTtlMinutes: SETTINGS_LIMITS.longStayTtlMinutes.min,
+    },
+  );
 });
 
 test("configured floors flow into tool schema, guidance, and validation", () => {
   const custom = { minDownloads: 250, minStars: 5 };
   const schema = makeToolParameters(custom);
-  assert.equal(schema.properties.min_downloads.minimum, 250);
-  assert.equal(schema.properties.min_endorsements.minimum, 5);
+  assert.equal(schema.properties.min_downloads.minimum, SETTINGS_LIMITS.minDownloads.min);
+  assert.equal(schema.properties.min_endorsements.minimum, SETTINGS_LIMITS.minStars.min);
   assert.match(schema.properties.min_downloads.description, /configured floor is 250/);
   assert.match(makeRoutingGuidance(custom), /downloads\/installs >= 250, skill-level stars\/likes >= 5/);
   assert.throws(
@@ -182,6 +214,21 @@ test("argument validation enforces workflow safety floors", () => {
       }),
     /must be a boolean/,
   );
+  const reviewArgs = {
+    command: "activate",
+    candidate_id: "x",
+    reviewed_files: ["SKILL.md"],
+    notes: "This sentence is definitely long enough to pass the review gate.",
+  };
+  assert.throws(() => validateToolArgs({ ...reviewArgs, long_stay: "yes" }), /long_stay must be a boolean/);
+  assert.throws(() => validateToolArgs({ ...reviewArgs, long_stay: true }), /long-stay mode to be enabled/);
+  assert.throws(
+    () => validateToolArgs({ command: "list", long_stay: true }, { ...DEFAULT_SETTINGS, longStayEnabled: true }),
+    /only valid for activate/,
+  );
+  const enabled = { ...DEFAULT_SETTINGS, longStayEnabled: true };
+  assert.equal(validateToolArgs({ ...reviewArgs, long_stay: true }, enabled).long_stay, true);
+  assert.equal(validateToolArgs(reviewArgs, enabled).long_stay, false);
 });
 
 test("python arguments are structured and command scoped", () => {
@@ -216,6 +263,29 @@ test("python arguments are structured and command scoped", () => {
   assert.deepEqual(buildPythonArgs(scan), ["scan-installed", "pdf tables", "--json"]);
   const cleanup = validateToolArgs({ command: "cleanup", all: true });
   assert.deepEqual(buildPythonArgs(cleanup), ["cleanup", "--all", "--json"]);
+  const resident = validateToolArgs(
+    {
+      command: "activate",
+      candidate_id: "cand-demo",
+      reviewed_files: ["SKILL.md"],
+      notes: "This is a reviewed long-stay activation for a multi-turn task.",
+      long_stay: true,
+    },
+    { ...DEFAULT_SETTINGS, longStayEnabled: true },
+  );
+  assert.deepEqual(buildPythonArgs(resident), [
+    "activate",
+    "cand-demo",
+    "--reviewed-files=SKILL.md",
+    "--notes=This is a reviewed long-stay activation for a multi-turn task.",
+    "--long-stay",
+    "--json",
+  ]);
+  const tunedGuidance = makeRoutingGuidance({ ...DEFAULT_SETTINGS, longStayEnabled: true, tempTtlMinutes: 45, longStayTtlMinutes: 2880 });
+  assert.match(tunedGuidance, /after 45 minute\(s\)/);
+  assert.match(tunedGuidance, /Long-stay mode is ENABLED/);
+  assert.match(tunedGuidance, /fallback of 2880 minute\(s\)/);
+  assert.match(makeRoutingGuidance(DEFAULT_SETTINGS), /Long-stay mode is disabled/);
 });
 
 test("result formatting preserves JSON, reports exit codes, and truncates large payloads", () => {
@@ -273,8 +343,8 @@ test("configured native tool uses configured schema and always reports version",
   const ctx = makeFakeCtx();
   apply(ctx, { minDownloads: 250, minStars: 5 });
   const tool = ctx.registeredTools.get("skill_scout");
-  assert.equal(tool.parameters.properties.min_downloads.minimum, 250);
-  assert.equal(tool.parameters.properties.min_endorsements.minimum, 5);
+  assert.equal(tool.parameters.properties.min_downloads.minimum, SETTINGS_LIMITS.minDownloads.min);
+  assert.equal(tool.parameters.properties.min_endorsements.minimum, SETTINGS_LIMITS.minStars.min);
   const result = await tool.execute({ command: "list" }, { signal: new AbortController().signal });
   assert.equal(result.ok, true);
   assert.equal(result.plugin_version, PLUGIN_VERSION);
@@ -293,8 +363,8 @@ test("client module registers paired settings section and icon without side effe
     assert.equal(definition.id, "dsh-skill-scout");
     const fakeReact = { createElement: () => null };
     const plugin = definition.factory((id) => {
-      assert.equal(id, "react");
-      return fakeReact;
+      if (id === "react") return fakeReact;
+      throw new Error(`unexpected module ${id}`);
     });
     assert.deepEqual(plugin.inject, ["slots", "connection"]);
     const registrations = [];
@@ -324,7 +394,7 @@ test("client module registers paired settings section and icon without side effe
     plugin.apply(ctx);
     assert.deepEqual(
       registrations.map((item) => item.options.name).sort(),
-      ["conversation.chat.turnTail", "settings.section", "settings.section.icon"],
+      ["conversation.chat.turnTail", "main", "settings.section", "settings.section.icon", "sidebar.panellist"],
     );
     const section = registrations.find((item) => item.options.name === "settings.section");
     assert.equal(section.options.id, "skill-scout");
@@ -342,6 +412,11 @@ test("client module registers paired settings section and icon without side effe
     assert.equal(tailProps.sessionId, "session-demo");
     assert.equal(tailProps.connection, fakeConnection);
     assert.equal(tailProps.locale, fakeLocale);
+    const workspace = registrations.find((item) => item.options.name === "main");
+    assert.equal(workspace.options.key, "skill-scout");
+    const sidebar = registrations.find((item) => item.options.name === "sidebar.panellist");
+    assert.equal(sidebar.options.id, "skill-scout");
+    assert.equal(sidebar.options.label(), "技能侦察");
   } finally {
     delete globalThis.window;
   }
@@ -392,7 +467,13 @@ test("temporary skill usage is grouped by session and turn, then marked cleaned"
     const ctx = makeFakeCtx();
     apply(ctx);
     const handler = ctx.rpcHandlers.get(TURN_SKILLS_CHANNEL);
-    assert.deepEqual(handler("turn-skills", { sessionId: "session-demo" }), { ok: true, value: { turns: rows } });
+    assert.deepEqual(handler("turn-skills", { sessionId: "session-demo" }), {
+      ok: true,
+      value: {
+        turns: rows,
+        settings: { longStayEnabled: false, tempTtlMinutes: 30, longStayTtlMinutes: 1440 },
+      },
+    });
     assert.equal(handler("unknown", {}).ok, false);
 
     assert.equal(recordTurnSkillOutcome(exec, { command: "cleanup", candidate_id: first.candidate_id }, ok({ removed: true })), true);
@@ -433,6 +514,8 @@ test("turn-tail component renders RPC envelope rows for a closed turn", async ()
       },
       useEffect(fn) { effects.push(fn); },
       useMemo(fn) { return fn(); },
+      useCallback(fn) { return fn; },
+      useRef(initial) { return { current: initial }; },
       useSyncExternalStore(_subscribe, getSnapshot) { return getSnapshot(); },
     };
     const treeText = (node) => {
@@ -447,6 +530,7 @@ test("turn-tail component renders RPC envelope rows for a closed turn", async ()
       target: "clawhub:owner/demo@1.0.0",
       activated_at: "2026-12-24T10:54:02Z",
       status: "active",
+      mode: "resident",
     };
     const rpcCalls = [];
     const fakeConnection = {
@@ -454,7 +538,13 @@ test("turn-tail component renders RPC envelope rows for a closed turn", async ()
         async call(channel, endpoint, payload) {
           assert.match(channel, /^\/[A-Za-z0-9._~-]+$/);
           rpcCalls.push({ channel, endpoint, payload });
-          return { ok: true, value: { turns: [{ turn: 26, skills: [row] }] } };
+          return {
+            ok: true,
+            value: {
+              turns: [{ turn: 26, skills: [row] }],
+              settings: { longStayEnabled: true, tempTtlMinutes: 30, longStayTtlMinutes: 1440 },
+            },
+          };
         },
       },
     };
@@ -469,7 +559,10 @@ test("turn-tail component renders RPC envelope rows for a closed turn", async ()
       },
     };
     await import(`../client.js?tail-test=${Date.now()}`);
-    definition.factory((id) => { assert.equal(id, "react"); return fakeReact; }).apply(ctx);
+    definition.factory((id) => {
+      if (id === "react") return fakeReact;
+      throw new Error(`unexpected module ${id}`);
+    }).apply(ctx);
     const tail = registrations.find((item) => item.options.name === "conversation.chat.turnTail");
     const props = { ...tail.options.inject("session-demo"), turn: { turn: 26, status: "closed" }, seq: 1 };
     cursor = 0; effects = [];
@@ -480,12 +573,13 @@ test("turn-tail component renders RPC envelope rows for a closed turn", async ()
     const tree = tail.component(props);
     assert.equal(rpcCalls.length, 1);
     assert.equal(rpcCalls[0].channel, TURN_SKILLS_CHANNEL);
-    assert.deepEqual(rpcCalls[0].payload, { sessionId: "session-demo" });
+    assert.deepEqual(rpcCalls[0].payload, { sessionId: "session-demo", turn: 26 });
     assert.equal(tree.props["data-plugin"], "skill-scout");
     const text = treeText(tree);
     assert.match(text, /临时技能/);
     assert.match(text, /markdown-converter/);
     assert.match(text, /使用中/);
+    assert.match(text, /长驻留/);
   } finally {
     delete globalThis.window;
   }
@@ -580,3 +674,254 @@ test("manifest, locales, icon, and bundled files are complete and self-contained
   assert.match(indexSource, /TURN_SKILLS_CHANNEL/);
   assert.match(indexSource, /recordTurnSkillOutcome/);
 });
+
+function withScoutState(fn) {
+  return async () => {
+    const state = mkdtempSync(join(tmpdir(), "skill-scout-lifecycle-"));
+    const previous = process.env.SKILL_SCOUT_HOME;
+    process.env.SKILL_SCOUT_HOME = state;
+    try {
+      await fn(state);
+    } finally {
+      if (previous === undefined) delete process.env.SKILL_SCOUT_HOME;
+      else process.env.SKILL_SCOUT_HOME = previous;
+      rmSync(state, { recursive: true, force: true });
+    }
+  };
+}
+
+function stageQuarantine(state, candidateId, activatedAt, extra = {}) {
+  const dir = join(state, "quarantine", candidateId);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "activation.json"), JSON.stringify({
+    status: "active_temp",
+    candidate_id: candidateId,
+    activated_at: activatedAt,
+    long_stay: false,
+    scope: "single task only; never registered as an installed skill",
+  }));
+  if (extra.report || extra.name || extra.description || extra.url) {
+    writeFileSync(join(dir, "report.json"), JSON.stringify({
+      candidate_id: candidateId,
+      target: extra.target || "clawhub:owner/demo@1.0.0",
+      source: "clawhub",
+      fetched_at: activatedAt,
+      staged_skill_md: join(dir, "skill", "SKILL.md"),
+      report_path: join(dir, "report.json"),
+      skill: {
+        name: extra.name || candidateId,
+        description: extra.description || "",
+        url: extra.url || "",
+      },
+      audit: { verdict: "CLEAN" },
+    }));
+  }
+  return dir;
+}
+
+function activationOutput(candidateId, name, activatedAt, extra = {}) {
+  return {
+    status: "active_temp",
+    candidate_id: candidateId,
+    skill_name: name,
+    target: extra.target || "clawhub:owner/demo@1.0.0",
+    activated_at: activatedAt,
+    ...extra,
+  };
+}
+
+function okRun(value) {
+  return { exitCode: 0, stdout: JSON.stringify(value), stderr: "" };
+}
+
+function execFor(sessionId, turn) {
+  return { agent: { id: sessionId, session: { snapshotEvents: () => [{ type: "tool/call", data: { turn, name: "skill_scout" } }] } } };
+}
+
+test("long-stay activation requires opt-in, spans later turns, toggles safely, and exposes details", withScoutState(async (state) => {
+  const candidateId = "clawhub-owner-long-demo-1-abcd1234";
+  const activatedAt = "2026-12-24T12:00:00.000Z";
+  const dir = stageQuarantine(state, candidateId, activatedAt, {
+    name: "long-demo",
+    description: "A reviewed skill used across a long multi-turn document workflow.",
+    url: "https://clawhub.ai/owner/skills/long-demo",
+  });
+  const exec = execFor("session-long", 20);
+  const t0 = Date.parse(activatedAt);
+  const output = activationOutput(candidateId, "long-demo", activatedAt);
+  assert.equal(recordTurnSkillOutcome(exec, { command: "activate" }, okRun(output), { nowMs: t0 }), true);
+
+  const initial = readTurnSkills("session-long");
+  assert.equal(initial[0].skills[0].mode, "single");
+  assert.equal(initial[0].skills[0].description, "A reviewed skill used across a long multi-turn document workflow.");
+  assert.equal(initial[0].skills[0].source_url, "https://clawhub.ai/owner/skills/long-demo");
+  assert.deepEqual(readTurnSkills("session-long", 21).map((item) => item.turn).includes(21), false);
+
+  assert.equal(setSkillMode({ sessionId: "session-long", candidateId, mode: "resident", settings: DEFAULT_SETTINGS }).error, "long-stay-disabled");
+  const enabled = { ...DEFAULT_SETTINGS, longStayEnabled: true, tempTtlMinutes: 30, longStayTtlMinutes: 1440 };
+  const promoted = setSkillMode({ sessionId: "session-long", candidateId, mode: "resident", settings: enabled, nowMs: t0 + 60_000 });
+  assert.equal(promoted.ok, true);
+  assert.equal(promoted.rows[0].mode, "resident");
+  const turn21 = readTurnSkills("session-long", 21);
+  assert.equal(turn21.find((item) => item.turn === 21).skills[0].candidate_id, candidateId);
+  assert.equal(turn21.find((item) => item.turn === 21).skills[0].mode, "resident");
+  const activation = JSON.parse(readFileSync(join(dir, "activation.json"), "utf8"));
+  assert.equal(activation.long_stay, true);
+  assert.match(activation.scope, /long-stay temporary use/);
+  assert.match(activation.last_used_at, /^2026-12-24T12:01:00/);
+
+  assert.equal(resolveSkillInfo({ candidateId, sessionId: "session-long" }).name, "long-demo");
+  assert.equal(resolveSkillInfo({ candidateId, sessionId: "session-long" }).mode, "resident");
+
+  const ctx = makeFakeCtx();
+  apply(ctx, enabled);
+  const handler = ctx.rpcHandlers.get(TURN_SKILLS_CHANNEL);
+  const rpcTurns = handler("turn-skills", { sessionId: "session-long", turn: 22 });
+  assert.equal(rpcTurns.ok, true);
+  assert.equal(rpcTurns.value.turns.find((item) => item.turn === 22).skills[0].mode, "resident");
+  assert.equal(rpcTurns.value.settings.longStayEnabled, true);
+  const info = handler("skill-info", { candidateId, sessionId: "session-long" });
+  assert.equal(info.ok, true);
+  assert.equal(info.value.skill.description, "A reviewed skill used across a long multi-turn document workflow.");
+  assert.equal(info.value.skill.source_url, "https://clawhub.ai/owner/skills/long-demo");
+  const history = handler("history", {});
+  assert.equal(history.ok, true);
+  assert.ok(history.value.items.some((item) => item.candidate_id === candidateId && item.session_id === "session-long" && item.turn === 20));
+  assert.equal(history.value.items[0].description, "A reviewed skill used across a long multi-turn document workflow.");
+  const demoted = handler("set-skill-mode", { sessionId: "session-long", candidateId, mode: "single" });
+  assert.equal(demoted.ok, true);
+  assert.equal(readTurnSkills("session-long").find((item) => item.turn === 20).skills[0].mode, "single");
+  assert.equal(readTurnSkills("session-long", 22).some((item) => item.turn === 22), false);
+  const denied = handler("set-skill-mode", { sessionId: "session-long", candidateId, mode: "resident" });
+  assert.equal(denied.ok, true);
+  const rejectDisabled = handler("set-skill-mode", { sessionId: "session-long", candidateId, mode: "single" });
+  assert.equal(rejectDisabled.ok, true);
+  for (const effect of [...ctx.effects].reverse()) effect.dispose?.();
+}));
+
+test("deleting a session cleans only its rows and preserves quarantine still referenced elsewhere", withScoutState(async (state) => {
+  const shared = "cand-shared-001";
+  const solo = "cand-solo-002";
+  const at = "2026-12-24T12:00:00.000Z";
+  const sharedDir = stageQuarantine(state, shared, at);
+  const soloDir = stageQuarantine(state, solo, at);
+  const untouched = stageQuarantine(state, "cand-untracked-003", at);
+  const outputShared = activationOutput(shared, "shared-skill", at);
+  const outputSolo = activationOutput(solo, "solo-skill", at);
+  assert.equal(recordTurnSkillOutcome(execFor("session-a", 3), { command: "activate" }, okRun(outputShared), { nowMs: Date.parse(at) }), true);
+  assert.equal(recordTurnSkillOutcome(execFor("session-a", 3), { command: "activate" }, okRun(outputSolo), { nowMs: Date.parse(at) }), true);
+  assert.equal(recordTurnSkillOutcome(execFor("session-b", 4), { command: "activate" }, okRun(outputShared), { nowMs: Date.parse(at) }), true);
+
+  const first = cleanupSessionActivity("session-a", { nowMs: Date.parse(at) + 1000 });
+  assert.deepEqual(first.removed, [solo]);
+  assert.equal(existsSync(soloDir), false);
+  assert.equal(existsSync(sharedDir), true);
+  const aRows = readTurnSkills("session-a")[0].skills;
+  assert.ok(aRows.every((row) => row.status === "cleaned" && row.cleanup_reason === "session-deleted"));
+  const bRows = readTurnSkills("session-b")[0].skills;
+  assert.equal(bRows.find((row) => row.candidate_id === shared).status, "active");
+  assert.equal(existsSync(untouched), true);
+
+  const second = cleanupSessionActivity("session-b", { nowMs: Date.parse(at) + 2000 });
+  assert.deepEqual(second.removed, [shared]);
+  assert.equal(existsSync(sharedDir), false);
+  assert.equal(readTurnSkills("session-b")[0].skills[0].status, "cleaned");
+  assert.deepEqual(cleanupSessionActivity("", {}), { changed: false, removed: [], kept: [] });
+}));
+
+test("idle fallback expires only unreferenced idle sessions and protects unknown or mismatched quarantine", withScoutState(async (state) => {
+  const at = "2026-12-24T12:00:00.000Z";
+  const t0 = Date.parse(at);
+  const enabled = { ...DEFAULT_SETTINGS, longStayEnabled: true, tempTtlMinutes: 30, longStayTtlMinutes: 1440 };
+  const ids = {
+    short: "cand-short-001",
+    busy: "cand-busy-002",
+    resident: "cand-resident-003",
+    switchedOff: "cand-off-004",
+    tampered: "cand-tampered-005",
+  };
+  for (const id of Object.values(ids)) stageQuarantine(state, id, at);
+  // The tampered copy carries a different activation identity; its active row must stay for retry/audit instead of being deleted.
+  writeFileSync(join(state, "quarantine", ids.tampered, "activation.json"), JSON.stringify({ status: "active_temp", activated_at: "2026-12-25T00:00:00.000Z" }));
+  const activate = (sessionId, id, turn, longStay, nowMs) => {
+    const output = activationOutput(id, id, at, longStay ? { long_stay: true } : {});
+    assert.equal(recordTurnSkillOutcome(execFor(sessionId, turn), { command: "activate", long_stay: longStay === true }, okRun(output), { nowMs }), true);
+  };
+  activate("session-short", ids.short, 1, false, t0);
+  activate("session-busy", ids.busy, 1, false, t0);
+  activate("session-resident", ids.resident, 1, true, t0);
+  activate("session-off", ids.switchedOff, 1, true, t0);
+  activate("session-tampered", ids.tampered, 1, false, t0);
+
+  const after31 = sweepExpiredActivity({ nowMs: t0 + 31 * 60_000, settings: enabled, busySessions: ["session-busy"] });
+  assert.ok(after31.removed.includes(ids.short));
+  assert.ok(!after31.removed.includes(ids.busy));
+  assert.ok(!after31.removed.includes(ids.resident));
+  assert.ok(!after31.removed.includes(ids.tampered));
+  assert.equal(existsSync(join(state, "quarantine", ids.short)), false);
+  assert.equal(existsSync(join(state, "quarantine", ids.busy)), true);
+  assert.equal(existsSync(join(state, "quarantine", ids.resident)), true);
+  assert.equal(existsSync(join(state, "quarantine", ids.tampered)), true);
+  assert.equal(readTurnSkills("session-resident")[0].skills[0].status, "active");
+  assert.equal(readTurnSkills("session-busy")[0].skills[0].status, "active");
+  assert.equal(readTurnSkills("session-tampered")[0].skills[0].status, "cleaned");
+  assert.equal(readTurnSkills("session-tampered")[0].skills[0].cleanup_reason, "reconciled");
+  const busyLater = sweepExpiredActivity({ nowMs: t0 + 32 * 60_000, settings: enabled });
+  assert.ok(busyLater.removed.includes(ids.busy));
+  assert.equal(readTurnSkills("session-busy")[0].skills[0].cleanup_reason, "ttl-expired");
+
+  // Turning long-stay off falls back to the short idle TTL rather than leaving residents indefinite.
+  const disabled = { ...DEFAULT_SETTINGS, longStayEnabled: false, tempTtlMinutes: 30, longStayTtlMinutes: 1440 };
+  const offSweep = sweepExpiredActivity({ nowMs: t0 + 31 * 60_000, settings: disabled });
+  assert.ok(offSweep.removed.includes(ids.switchedOff));
+  assert.ok(offSweep.removed.includes(ids.resident));
+  assert.equal(readTurnSkills("session-off")[0].skills[0].cleanup_reason, "ttl-expired");
+
+  // A long-stay row kept alive past 30 minutes still expires according to its own long TTL.
+  const residentKeep = "cand-resident-006";
+  stageQuarantine(state, residentKeep, at);
+  const output = activationOutput(residentKeep, "resident-keep", at, { long_stay: true });
+  assert.equal(recordTurnSkillOutcome(execFor("session-resident-keep", 1), { command: "activate", long_stay: true }, okRun(output), { nowMs: t0 }), true);
+  const beforeLong = sweepExpiredActivity({ nowMs: t0 + 1439 * 60_000, settings: enabled });
+  assert.ok(!beforeLong.removed.includes(residentKeep));
+  const afterLong = sweepExpiredActivity({ nowMs: t0 + 1441 * 60_000, settings: enabled });
+  assert.ok(afterLong.removed.includes(residentKeep));
+  assert.equal(readTurnSkills("session-resident-keep")[0].skills[0].cleanup_reason, "ttl-expired");
+  // A quarantine directory not present in the activity ledger is never touched by the fallback sweeper.
+  const untracked = join(state, "quarantine", "manual-untracked-001");
+  mkdirSync(untracked, { recursive: true });
+  writeFileSync(join(untracked, "activation.json"), JSON.stringify({ status: "active_temp", activated_at: at }));
+  sweepExpiredActivity({ nowMs: t0 + 10 * 24 * 60 * 60_000, settings: enabled });
+  assert.equal(existsSync(untracked), true);
+}));
+
+test("session disposal hook cleans on delete but startup never sweeps active rows", withScoutState(async (state) => {
+  const at = "2026-12-24T12:00:00.000Z";
+  const candidateId = "cand-dispose-001";
+  const dir = stageQuarantine(state, candidateId, at);
+  const output = activationOutput(candidateId, "dispose-demo", at);
+  assert.equal(recordTurnSkillOutcome(execFor("session-disposing", 2), { command: "activate" }, okRun(output), { nowMs: Date.parse(at) }), true);
+  const ctx = makeFakeCtx();
+  const listeners = new Map();
+  ctx.listeners = listeners;
+  ctx.on = (event, listener) => {
+    if (!listeners.has(event)) listeners.set(event, new Set());
+    listeners.get(event).add(listener);
+    return () => listeners.get(event)?.delete(listener);
+  };
+  apply(ctx, { ...DEFAULT_SETTINGS, tempTtlMinutes: 1 });
+  assert.equal(existsSync(dir), true);
+  assert.equal(readTurnSkills("session-disposing")[0].skills[0].status, "active");
+  assert.ok(listeners.has("session/disposed"));
+  assert.ok(listeners.has("api-session/removed"));
+  for (const listener of listeners.get("session/disposed")) listener({ id: "session-disposing" });
+  assert.equal(existsSync(dir), false);
+  assert.equal(readTurnSkills("session-disposing")[0].skills[0].status, "cleaned");
+  assert.equal(readTurnSkills("session-disposing")[0].skills[0].cleanup_reason, "session-deleted");
+  // A duplicate removal notification is idempotent and other sessions are untouched.
+  for (const listener of listeners.get("api-session/removed")) listener("session-disposing");
+  assert.equal(readTurnSkills("session-disposing")[0].skills[0].status, "cleaned");
+  for (const effect of [...ctx.effects].reverse()) effect.dispose?.();
+  assert.equal(listeners.get("session/disposed").size, 0);
+  assert.equal(listeners.get("api-session/removed").size, 0);
+}));

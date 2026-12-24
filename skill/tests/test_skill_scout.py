@@ -506,7 +506,19 @@ class ActivationAndInventoryTests(unittest.TestCase):
                 )
                 self.assertEqual(ok["status"], "active_temp")
                 self.assertEqual(ok["skill_name"], "clean-helper")
+                self.assertFalse(ok["long_stay"])
+                self.assertIn("single task only", ok["scope"])
+                self.assertEqual(ok["source_url"], "https://example.invalid/x")
                 self.assertTrue((state / "quarantine" / cid / "activation.json").exists())
+                resident = ss.activate_candidate(
+                    cid,
+                    ["SKILL.md", "scripts/table.py"],
+                    "Read both files; the script only prints a literal table. No IO or network.",
+                    long_stay=True,
+                )
+                self.assertTrue(resident["long_stay"])
+                self.assertIn("long-stay temporary use", resident["scope"])
+                self.assertEqual(ss.load_candidate_report(cid)["activation"]["long_stay"], True)
 
                 # A changed script invalidates the reviewed hashes.
                 write(skill / "scripts" / "table.py", "print('changed')\n")

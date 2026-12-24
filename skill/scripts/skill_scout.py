@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 SCHEMA_VERSION = 1
 USER_AGENT = f"skill-scout/{VERSION} (local skill safety helper)"
 DEFAULT_TIMEOUT = 25
@@ -2301,11 +2301,14 @@ def activate_candidate(
     notes: str,
     *,
     acknowledge_review: bool = False,
+    long_stay: bool = False,
 ) -> dict[str, Any]:
-    """Gate a one-task, non-installed temporary activation after manual review.
+    """Gate a temporary, non-installed activation after manual review.
 
     This records the agent's own attestation. It is a procedural safety gate, not
     a sandbox and not a cryptographic proof that a human read the code.
+    Long-stay only records that the activation may span multiple turns in the
+    owning session; it still never installs or registers the skill.
     """
     rec = _candidate_dir(candidate_id)
     report = load_candidate_report(candidate_id)
@@ -2348,11 +2351,25 @@ def activate_candidate(
     notes_clean = sanitize_text(notes, 2000)
     if len(notes_clean) < 20:
         raise GateError("review notes must be at least 20 characters and describe what the code actually does")
+    skill_meta = report.get("skill") if isinstance(report.get("skill"), dict) else {}
+    description = sanitize_text(
+        skill_meta.get("description") or skill_meta.get("registry_description") or skill_meta.get("registry_summary") or "",
+        500,
+    )
+    source_url = sanitize_text(skill_meta.get("url") or skill_meta.get("skills_sh_url") or "", 500)
+    scope = (
+        "long-stay temporary use in this session; multi-turn allowed; never registered as an installed skill"
+        if long_stay
+        else "single task only; never registered as an installed skill"
+    )
     activation = {
         "status": "active_temp",
-        "scope": "single task only; never registered as an installed skill",
+        "scope": scope,
+        "long_stay": bool(long_stay),
         "candidate_id": candidate_id,
-        "skill_name": sanitize_text((report.get("skill") or {}).get("name") or candidate_id, 100),
+        "skill_name": sanitize_text(skill_meta.get("name") or candidate_id, 100),
+        "description": description,
+        "source_url": source_url,
         "target": report.get("target"),
         "activated_at": utc_now(),
         "staged_path": str(skill_dir.resolve()),
@@ -2368,7 +2385,7 @@ def activate_candidate(
         "cleanup_command": f"python <skill-scout>/scripts/skill_scout.py cleanup {candidate_id}",
     }
     _json_dump(rec / "activation.json", activation)
-    report["activation"] = {k: activation[k] for k in ("status", "activated_at", "scope", "audit_verdict")}
+    report["activation"] = {k: activation[k] for k in ("status", "activated_at", "scope", "long_stay", "audit_verdict")}
     _json_dump(rec / "report.json", report)
     return activation
 
@@ -2572,11 +2589,12 @@ def build_parser() -> argparse.ArgumentParser:
     pu.add_argument("path")
     pu.add_argument("--json", action="store_true")
 
-    pv = sub.add_parser("activate", help="Record manual review and activate a qualifying candidate for one task only")
+    pv = sub.add_parser("activate", help="Record manual review and activate a qualifying candidate temporarily (single-task by default)")
     pv.add_argument("candidate_id")
     pv.add_argument("--reviewed-files", required=True, help="comma-separated relative paths actually reviewed; must include SKILL.md and all code")
     pv.add_argument("--notes", required=True, help="at least 20 characters on what the code does and why it is acceptable for this task")
     pv.add_argument("--acknowledge-review", action="store_true", help="required when static audit verdict is REVIEW; not allowed to bypass BLOCK")
+    pv.add_argument("--long-stay", action="store_true", help="record a session-scoped long-stay temporary activation; the plugin enables this only when long-stay mode is on")
     pv.add_argument("--json", action="store_true")
 
     pc = sub.add_parser("cleanup", help="Remove a quarantined candidate (never touches installed skill roots)")
@@ -2656,11 +2674,12 @@ def main(argv: list[str] | None = None) -> int:
                 reviewed,
                 args.notes,
                 acknowledge_review=bool(args.acknowledge_review),
+                long_stay=bool(args.long_stay),
             )
             if args.json:
                 _print_json(activation)
             else:
-                print("TEMPORARY_USE_READY (not installed; single-task scope)")
+                print("TEMPORARY_USE_READY (not installed; " + ("long-stay session scope" if activation.get("long_stay") else "single-task scope") + ")")
                 print(f"Read and apply: {activation['skill_md']}")
                 print(f"Audit verdict: {activation['audit_verdict']} | reviewed files: {len(activation['review']['reviewed_files'])}")
                 print(f"After the task: python <skill-scout>/scripts/skill_scout.py cleanup {activation['candidate_id']}")

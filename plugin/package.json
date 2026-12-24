@@ -1,9 +1,9 @@
 {
   "name": "dsh-skill-scout",
-  "version": "1.5.2",
+  "version": "1.6.0",
   "private": false,
   "license": "MIT",
-  "description": "Skill Scout for DeepSeek Harness: installed-first skill routing, audited marketplace discovery, quarantine and one-task temporary use.",
+  "description": "Skill Scout for DeepSeek Harness: installed-first skill routing, audited marketplace discovery, quarantine, temporary or opt-in long-stay use, automatic lifecycle cleanup and local activation history.",
   "keywords": [
     "deepseek-harness",
     "dsh-plugin",
@@ -34,6 +34,7 @@
   },
   "files": [
     "index.js",
+    "lifecycle.js",
     "client.js",
     "cordis.patch.yml",
     "skill",

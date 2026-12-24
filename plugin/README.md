@@ -1,12 +1,13 @@
-# Skill Scout 插件 1.5.2
+# Skill Scout 插件 1.6.0
 
-为 DeepSeek Harness 提供“先已装、后市场、审计后单任务临时试用”的能力路由。插件同时注册：
+为 DeepSeek Harness 提供“先已装、后市场、审计后临时试用（单次或需明确开启的长驻留）”的能力路由。插件同时注册：
 
 - `skill-scout` 运行时技能：模型通过 `skill` 工具按需加载完整工作流。
 - `skill_scout` 工具：在 DSH 内执行已安装技能扫描、三市场检索、候选隔离审计、复核激活与清理。
 - 一条路由系统提示：先判断是否需要技能。简单问候/基础问答/定义/计算/教程/推荐与普通网页搜索直接完成；PPT（含误拼 `ptt`）、Word/PDF、Excel、数据分析、编程、游戏、大范围文件处理先检查已装技能，有缺口时调用 `skill_scout route` 并加载 `skill-scout`。
-- 设置侧栏独立节 **技能侦察 / Skill Scout**：调整推荐准入门槛、展示版本号与保存反馈。
-- 回合尾部条目 **临时技能 / Temporary skills**：在 `conversation.chat.turnTail` 中显示本回合经 `skill_scout activate` 临时调用的市场技能，并标记「使用中 / 已清理」。
+- 设置侧栏独立节 **技能侦察 / Skill Scout**：调整推荐准入门槛、长驻留模式开关与空闲兜底时间，展示版本号与保存反馈。
+- 侧边栏 **技能侦察 / Skill Scout** 工作区：包含同一套设置、临时技能调用历史（搜索 + 简介入口）与简介分页（原技能页面外链、长驻留开关）。
+- 回合尾部条目 **临时技能 / Temporary skills**：标注「使用中 / 已清理」；长驻留技能带「长驻留」标签并在后续回合继续显示。悬停或点击技能项可打开操作菜单，查看简介或切换长驻留/单次临时。
 
 ## 设置界面
 
@@ -14,14 +15,32 @@
 
 - **推荐下载量**：整数，100–10,000,000，默认 1,000。
 - **推荐星标 / 点赞**：整数，0–1,000,000，默认 20；设为 0 表示只按下载量判断。
-- 设置页标题牌和工具结果始终显示当前插件版本（`v1.5.2`），不提供隐藏开关。
+- **长驻留模式**：开关，默认关闭；关闭后工具拒绝 `long_stay: true`，界面不提供升格，已有长驻留按单次 TTL 兜底。
+- **单次临时兜底时间**：整数，1–1440 分钟，默认 30。
+- **长驻留兜底时间**：整数，5–43200 分钟，默认 1440（24 小时）。
+- 设置页标题牌和工具结果始终显示当前插件版本（`v1.6.0`），不提供隐藏开关。
 - 页面实时显示「当前草稿门槛」与是否低于/高于推荐值；提供保存、放弃更改、恢复推荐值、只读/错误/成功状态。
 
-保存通过 DSH `configForms` 写入当前 profile 的配置并重载插件；工具参数 schema、系统提示中的当前门槛与 Python 子进程环境变量同步更新。单次工具调用或 CLI 参数仍只能提高当前门槛，不能低于设置页里的值。
+保存通过 DSH `configForms` 写入当前 profile 的配置；全部字段声明为 `.volatile()`，运行中的提示词、工具校验、RPC 设置与后台清理定时器直接读取最新值，无需重启 DSH。单次工具调用或 CLI 参数仍只能提高当前门槛，不能低于设置页里的值。
 
 ## 回合尾部临时技能栏
 
-插件向 `conversation.chat.turnTail` 槽位注册 `skill-scout/temporary-skills`（order 110），与 `dsh-mnemon` 的「本回合技能」并列显示。`skill_scout activate` 成功后，宿主按当前会话与回合记录临时技能的显示名、来源和激活时间；`cleanup` 后历史条目仍保留在该回合尾部，状态变为「已清理」。记录保存在 `~/.dsh/skill-scout/turn-skills.json`（可用 `SKILL_SCOUT_HOME` 重定向），客户端通过 `/dsh-skill-scout-turn-skills` 只读 RPC 获取当前会话记录。未使用临时技能的回合不会渲染该条目。
+插件向 `conversation.chat.turnTail` 槽位注册 `skill-scout/temporary-skills`（order 110），与 `dsh-mnemon` 的「本回合技能」并列显示。`skill_scout activate` 成功后，宿主按当前会话与回合记录显示名、来源、简介、原技能页面、激活/最近使用时间与模式；`cleanup` 后历史条目仍保留在该回合尾部，状态变为「已清理」。长驻留技能激活后，在所在会话后续回合也会显示并带「长驻留」标签，直到清理或降回单次。
+
+### 生命周期与自动清理
+
+- **单次临时**（默认）：激活时仅记录当前任务用途；代理完成后显式 `cleanup`。会话被删除时自动清理该会话的所有临时技能记录；忘记清理时，在会话空闲超过「单次临时兜底时间」后由定时器回收（每 30 秒检查一次，约 30 秒粒度）。
+- **长驻留**（需在设置开启并由代理判断任务确需多轮复用，或由用户手动切换）：在同一会话内跨回合持续可用；删除会话仍立即清理，会话空闲超过「长驻留兜底时间」后兜底回收。仍不会安装或注册，不跨会话继承。
+- **会话删除事件**：监听 DSH `session/disposed` 与 `api-session/removed`（例如 `dsh-manage-session` 删除会话时触发）。只标记该会话拥有的记录为已清理，不触碰其他会话。
+- **防误伤**：隔离副本仅在没有其他会话仍有活跃引用时才删除；正在运行的会话（`agents.status=running`）不参与 TTL 回收；未知隔离目录（记录中不存在）、激活身份 `activated_at` 不匹配、符号链接或删除失败的条目不会被删除，失败的记录保持活跃以便下次重试；应用重启不会自动清理已有记录。
+- **清理范围**：只删除 `~/.dsh/skill-scout/quarantine/<candidate-id>` 下的隔离副本，不触碰任何已安装技能目录；手动 RPC 切换只对当前会话中仍处于 `active` 的临时技能生效。
+
+### 简介分页与调用历史
+
+- 在回合栏技能项上悬停/点击，或在技能侦察页的 **临时技能调用历史** 中点击任一条记录，都会打开技能侦察工作区的技能简介分页。它显示名称、简介、目标、模式、状态、激活时间、最近使用时间、空闲兜底时间；若候选报告或激活记录中有原始 URL，会提供「打开原技能页面」外链（新窗口、外部来源）。
+- 简介分页与回合栏操作菜单都可以把仍活跃的临时技能切换为长驻留或恢复单次临时；关闭长驻留模式时，只允许「恢复单次临时」，不能新设为长驻留。
+- 调用历史来自本机 `turn-skills.json`，最多 200 条（受 80 个会话、每会话 120 回合的存储上限约束），按激活时间倒序；可按技能名、来源、简介或 URL 搜索。清理后的记录仍保留为历史；历史不收集原始任务文本，只展示技能元数据。
+- 所有记录保存在 `~/.dsh/skill-scout/turn-skills.json`（可用 `SKILL_SCOUT_HOME` 重定向），客户端通过 `/dsh-skill-scout-turn-skills` RPC 的 `turn-skills`、`skill-info`、`set-skill-mode`、`history` 端点读取/切换。未使用临时技能的回合不会渲染该条目。
 
 ## 使用
 
@@ -34,19 +53,19 @@
 | 2 | `search`（搜索） | 并发查询 ClawHub、skills.sh、SkillPie；使用设置页当前门槛（推荐默认：下载/安装量 ≥ 1000、技能级星标/点赞 ≥ 20）；按口碑与相关性排序 |
 | 3 | `inspect`（隔离检查） | 固定版本下载到 `~/.dsh/skill-scout/quarantine`，校验并独立审计 |
 | 4 | 读取暂存文件 | 代理亲自读 `SKILL.md` 与全部代码、主动文本、配置文件 |
-| 5 | `activate`（临时激活） | 校验口碑、文件哈希、审计结论与复核清单；记录单任务激活 |
+| 5 | `activate`（临时激活） | 校验口碑、文件哈希、审计结论与复核清单；默认记录单次任务激活；设置开启且任务确需跨回合复用时传 `long_stay: true`（CLI `--long-stay`）；用户可在界面手动切换 |
 | 6 | `cleanup`（清理） | 删除隔离副本；绝不删除已安装技能 |
 
 `route` 参数：`task`（用户任务文本，最多 4000 字；只做本地分类，不访问网络）。`search` 常用参数：`query`（优先使用 `route.suggested_queries`，1–4 组通用能力词）、`limit`、`max_results`。直接调用 `search` 时也会把 `ptt` 规范为 `ppt`。`search` 结果中，`reputation.eligible=true` 的候选排在前面；合格候选按 `recommendation.score`（下载/安装量 45% + 技能级 stars/likes 35% + 查询覆盖 20%）排序，分数只是市场自报数据的透明启发式，不是质量或安全保证。
 
-`inspect` 使用 `target`：`clawhub:owner/slug[@version]`、`github:owner/repo[@ref][::subdir]`、`skills.sh:id` 或 `skillpie:name`。`activate` 需要 `candidate_id`、`reviewed_files`、至少 20 字的 `notes`；静态审计返回 `REVIEW`（需复核）时还需 `acknowledge_review: true`，`BLOCK`（阻断）不可覆盖。
+`inspect` 使用 `target`：`clawhub:owner/slug[@version]`、`github:owner/repo[@ref][::subdir]`、`skills.sh:id` 或 `skillpie:name`。`activate` 需要 `candidate_id`、`reviewed_files`、至少 20 字的 `notes`；静态审计返回 `REVIEW`（需复核）时还需 `acknowledge_review: true`，`BLOCK`（阻断）不可覆盖。`long_stay` 仅对 `activate` 有效，且必须在设置中开启长驻留模式。
 
 ## 数据与权限
 
 - 仅 `search` / `inspect` 访问公开网络；`route` 只在本地运行，输出只含类别与通用关键词，不回传原始任务文本。搜索词会发给上述三个市场，禁止放入密钥、客户名、私有代码或本地路径。
 - 下载只进入 `~/.dsh/skill-scout/quarantine`（可用环境变量 `SKILL_SCOUT_HOME` 重定向），不写入技能目录、不修改 DSH 配置。
 - 插件把其自带的 Python 标准库脚本作为子进程运行，默认使用 `python`（Windows）或 `python3`（其他系统）；可用 `SKILL_SCOUT_PYTHON` 指定解释器。仅声明配置 schema 使用 `@deepseek-ai/schemastery`，无需构建步骤。
-- 工具不执行下载技能中的任何代码；单任务临时调用是让模型读取隔离区 `SKILL.md` 作为任务参考，附带脚本只在人工读懂后按任务正常权限运行。
+- 工具不执行下载技能中的任何代码；临时/长驻留调用是让模型读取隔离区 `SKILL.md` 作为任务参考，附带脚本只在人工读懂后按任务正常权限运行。
 
 ## 限制
 
@@ -54,7 +73,8 @@
 - 任务路由是确定性关键词/正则启发式，可能误判边界表达；遇到歧义时以用户明确要求和任务实际交付物为准，不要为简单任务强行搜索。`recommendation.score` 把点赞数当评价代理，不代表独立质量评分。
 - 静态规则是启发式，可能漏报新型混淆或逻辑后门，也可能对正常网络/环境访问给出 `REVIEW`。`CLEAN`（未命中已知规则）不等于安全证明。
 - Windows 没有内核级脚本沙箱；运行时依赖本机可用的 Python 3。
-- 关闭或卸载插件会移除运行时技能、工具、提示、设置页和回合尾部临时技能栏，但不会删除隔离区缓存；隔离区可手动用 `skill_scout` 的 `cleanup`（`all: true`）清理。
+- 自动清理是空闲 TTL + 会话删除事件尽力回收；如果 DSH 进程在清理前直接退出，或第三方工具绕过记录删除非活跃会话，残留隔离副本不会被启动时扫盘误删，可在后续空闲周期按 TTL 回收或手动用 `skill_scout` 的 `cleanup`（`all: true`）清理。
+- 关闭或卸载插件会移除运行时技能、工具、提示、设置页、技能侦察工作区与回合栏，但不会删除隔离区缓存或活动记录。
 
 详细规则见 `skill/references/security-policy.md`。
 

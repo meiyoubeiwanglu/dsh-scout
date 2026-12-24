@@ -4,13 +4,15 @@ window.__ModuleLoader__.load({
     const React = require("react");
     const h = React.createElement;
 
-    const PLUGIN_VERSION = "1.5.2";
+    const PLUGIN_VERSION = "1.6.0";
     const SECTION_ID = "skill-scout";
     const TURN_SKILLS_CHANNEL = "/dsh-skill-scout-turn-skills";
     const RECOMMENDED = Object.freeze({ minDownloads: 1000, minStars: 20 });
     const LIMITS = Object.freeze({
       minDownloads: { min: 100, max: 10_000_000 },
       minStars: { min: 0, max: 1_000_000 },
+      tempTtlMinutes: { min: 1, max: 1440 },
+      longStayTtlMinutes: { min: 5, max: 43200 },
     });
     const FALLBACK_SNAPSHOT = Object.freeze({
       value: RECOMMENDED,
@@ -56,10 +58,81 @@ window.__ModuleLoader__.load({
         invalid: "请输入 {min}–{max} 的整数",
         invalidFix: "请先修正标红的字段再保存。",
         footerNote: "保存后插件会重新载入配置；已隔离候选和已安装技能不会被改动。",
+        longLifeTitle: "临时技能生命周期",
+        longLifeMeta: "会话清理 · 空闲兜底 · 长驻留",
+        longLifeDesc: "临时技能仍不会安装到技能目录。删除会话时自动清理；忘记手动清理时，空闲超过设定时间后自动回收，并保护仍在运行或仍被其他会话引用的技能。",
+        longStayLabel: "长驻留模式",
+        longStayHint: "开启后，代理会判断长流程专业任务是否需要跨回合反复使用，并可将临时技能设为长驻留；也可在回合栏或简介页手动切换。关闭后不再允许设为长驻留。",
+        longStayOn: "已开启",
+        longStayOff: "已关闭",
+        ttlShortLabel: "单次临时兜底时间",
+        ttlShortHint: "会话空闲且该技能没有任何活跃引用时，超过此时间自动清理。范围 1–1440 分钟，默认 30。",
+        ttlLongLabel: "长驻留兜底时间",
+        ttlLongHint: "长驻留技能在会话空闲超过此时间后自动清理；删除会话仍然立即清理。范围 5–43200 分钟，默认 1440（24 小时）。",
+        ttlUnit: "分钟",
         tailLabel: "临时技能",
         tailActive: "使用中",
         tailCleaned: "已清理",
         tailAria: "本回合临时调用的市场技能",
+        tailResident: "长驻留",
+        tailSingle: "单次临时",
+        tailView: "查看简介",
+        tailToggleResident: "设为长驻留",
+        tailToggleSingle: "恢复单次临时",
+        tailToggleDisabledOff: "需先在技能侦察设置开启长驻留模式",
+        tailToggleDisabledCleaned: "技能已清理，无法切换",
+        tailMenuAria: "临时技能操作",
+        tailWorking: "处理中…",
+        tailError: "操作未生效，请重试",
+        tailHint: "悬停可查看简介或切换长驻留",
+        detailBack: "返回技能侦察",
+        detailEyebrow: "SKILL SCOUT / 临时技能简介",
+        detailTitle: "临时技能简介",
+        detailSubtitle: "查看隔离区里临时使用的技能。它不会安装或注册到技能目录。",
+        detailDescription: "技能简介",
+        detailNoDescription: "该技能未提供可展示的简介。",
+        detailSource: "原技能页面",
+        detailOpenSource: "打开原技能页面",
+        detailTarget: "技能目标",
+        detailMode: "使用模式",
+        detailStatus: "当前状态",
+        detailActivated: "激活时间",
+        detailLastUsed: "最近使用",
+        detailExpiry: "空闲兜底",
+        detailExpiryValue: "会话空闲 {minutes} 分钟后自动清理",
+        detailModeSingleValue: "单次临时",
+        detailModeResidentValue: "长驻留",
+        detailStatusActive: "使用中",
+        detailStatusCleaned: "已清理",
+        detailToggleToResident: "设为长驻留",
+        detailToggleToSingle: "恢复单次临时",
+        detailToggleBusy: "切换中…",
+        detailToggleOffHint: "长驻留模式当前关闭；返回技能侦察的设置中开启后才能设为长驻留。",
+        detailToggleCleanedHint: "该临时技能已清理，不能再切换模式。",
+        detailMissing: "找不到这条临时技能记录。",
+        detailLoading: "正在读取技能简介…",
+        detailReadOnly: "当前无法读取技能简介。",
+        detailExternalNote: "原技能页面在新窗口打开，内容属于外部来源。",
+        workspaceTitle: "技能侦察",
+        workspaceSubtitle: "查看临时技能简介与推荐准入设置。",
+        workspaceBack: "返回对话",
+        workspaceRefresh: "刷新",
+        historyTitle: "临时技能调用历史",
+        historyMeta: "本机记录 · 最多 200 条",
+        historyHint: "历史来自本机临时技能激活记录。遇到相同或相似任务时，可按技能名、来源或简介搜索，再打开简介复用已审计的技能。",
+        historySearchPlaceholder: "搜索技能名、来源或简介…",
+        historySearchAria: "搜索临时技能调用历史",
+        historyCount: "显示 {shown} / {total} 条",
+        historyEmpty: "还没有临时技能调用记录。",
+        historyNoMatch: "没有匹配的临时技能记录。",
+        historyLoadError: "读取调用历史失败，稍后重试。",
+        historyActive: "使用中",
+        historyCleaned: "已清理",
+        historyResident: "长驻留",
+        historySingle: "单次临时",
+        historyOpenHint: "打开这条技能的简介",
+        historyRefresh: "刷新历史",
+        historySource: "来源",
       },
       en: {
         sectionTitle: "Skill Scout",
@@ -98,10 +171,81 @@ window.__ModuleLoader__.load({
         invalid: "Enter a whole number from {min} to {max}",
         invalidFix: "Fix the highlighted fields before saving.",
         footerNote: "Saving reloads the plugin configuration; quarantined candidates and installed skills are untouched.",
+        longLifeTitle: "Temporary skill lifecycle",
+        longLifeMeta: "Session cleanup · idle fallback · long-stay",
+        longLifeDesc: "Temporary skills are never installed into skill directories. They are cleaned automatically when the session is deleted; forgotten ones are reclaimed after the idle timeout, while skills still running or referenced by another session are protected.",
+        longStayLabel: "Long-stay mode",
+        longStayHint: "When enabled, the agent may keep a temporary skill for a long-horizon professional task that genuinely spans multiple turns, and you can toggle it from the session bar or details page. When disabled, long-stay cannot be enabled.",
+        longStayOn: "On",
+        longStayOff: "Off",
+        ttlShortLabel: "Single-task idle fallback",
+        ttlShortHint: "When the session is idle and no active reference remains, clean up after this many minutes. Range 1–1440; default 30.",
+        ttlLongLabel: "Long-stay idle fallback",
+        ttlLongHint: "Clean a long-stay skill after the session has been idle this long; deleting the session still cleans immediately. Range 5–43200; default 1440 (24 hours).",
+        ttlUnit: "min",
         tailLabel: "Temporary skills",
         tailActive: "in use",
         tailCleaned: "cleaned",
         tailAria: "Marketplace skills temporarily used in this turn",
+        tailResident: "Long-stay",
+        tailSingle: "Single-use",
+        tailView: "View details",
+        tailToggleResident: "Switch to long-stay",
+        tailToggleSingle: "Switch to single-use",
+        tailToggleDisabledOff: "Enable long-stay mode in Skill Scout settings first",
+        tailToggleDisabledCleaned: "Skill is cleaned; mode cannot be changed",
+        tailMenuAria: "Temporary skill actions",
+        tailWorking: "Working…",
+        tailError: "Change did not take effect; try again",
+        tailHint: "Hover for details or to toggle long-stay",
+        detailBack: "Back to Skill Scout",
+        detailEyebrow: "SKILL SCOUT / TEMPORARY SKILL DETAILS",
+        detailTitle: "Temporary skill details",
+        detailSubtitle: "Inspect the marketplace skill used temporarily from quarantine. It is never installed or registered in your skill catalog.",
+        detailDescription: "Description",
+        detailNoDescription: "This skill did not provide a description.",
+        detailSource: "Original skill page",
+        detailOpenSource: "Open original skill page",
+        detailTarget: "Target",
+        detailMode: "Usage mode",
+        detailStatus: "Status",
+        detailActivated: "Activated",
+        detailLastUsed: "Last used",
+        detailExpiry: "Idle fallback",
+        detailExpiryValue: "Cleans after {minutes} idle minutes",
+        detailModeSingleValue: "Single-use",
+        detailModeResidentValue: "Long-stay",
+        detailStatusActive: "In use",
+        detailStatusCleaned: "Cleaned",
+        detailToggleToResident: "Switch to long-stay",
+        detailToggleToSingle: "Switch to single-use",
+        detailToggleBusy: "Switching…",
+        detailToggleOffHint: "Long-stay mode is off. Turn it on in Skill Scout settings before switching.",
+        detailToggleCleanedHint: "This temporary skill is already cleaned; its mode cannot be changed.",
+        detailMissing: "This temporary skill record could not be found.",
+        detailLoading: "Reading skill details…",
+        detailReadOnly: "Skill details are currently unavailable.",
+        detailExternalNote: "The original skill page opens in a new window and is external content.",
+        workspaceTitle: "Skill Scout",
+        workspaceSubtitle: "Inspect temporary skill details and recommendation settings.",
+        workspaceBack: "Back to conversation",
+        workspaceRefresh: "Refresh",
+        historyTitle: "Temporary skill history",
+        historyMeta: "Stored locally · up to 200 records",
+        historyHint: "History comes from temporary activations on this machine. When a similar task returns, search by skill name, source or description and open the details to reuse an already audited skill.",
+        historySearchPlaceholder: "Search name, source or description…",
+        historySearchAria: "Search temporary skill history",
+        historyCount: "Showing {shown} / {total}",
+        historyEmpty: "No temporary skill activations have been recorded yet.",
+        historyNoMatch: "No temporary skill records match this search.",
+        historyLoadError: "Could not read activation history. Try again later.",
+        historyActive: "In use",
+        historyCleaned: "Cleaned",
+        historyResident: "Long-stay",
+        historySingle: "Single-use",
+        historyOpenHint: "Open this skill's details",
+        historyRefresh: "Refresh history",
+        historySource: "Source",
       },
     };
 
@@ -363,6 +507,37 @@ window.__ModuleLoader__.load({
       .dsc-footer-note { margin: 0; font-size: 11px; line-height: 1.6; color: var(--dsc-faint); }
       .dsc-loading { display: flex; align-items: center; gap: 12px; padding: 24px 20px; font-size: 13px; color: var(--dsc-muted); }
       .dsc-skeleton { width: 16px; height: 16px; flex: none; border-radius: 50%; border: 2px solid var(--dsc-strong-line); border-top-color: var(--dsw-alias-brand-primary, currentColor); }
+      .dsc-switch-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; padding: 18px 20px; border-bottom: 1px solid var(--dsc-line); }
+      .dsc-switch-copy { display: grid; gap: 6px; min-width: 0; }
+      .dsc-switch-title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 13px; line-height: 1.4; font-weight: 600; color: var(--dsc-text); }
+      .dsc-switch-state { padding: 1px 8px; border: 1px solid var(--dsc-strong-line); border-radius: 999px; font-size: 10px; font-weight: 500; color: var(--dsc-muted); }
+      .dsc-switch-state[data-on="true"] { border-color: color-mix(in srgb, var(--dsw-alias-brand-primary, #d99a2b) 48%, transparent); color: var(--dsw-alias-brand-primary, currentColor); }
+      .dsc-switch { position: relative; flex: none; display: inline-flex; align-items: center; width: 46px; height: 26px; cursor: pointer; }
+      .dsc-switch input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+      .dsc-switch-track { position: relative; width: 46px; height: 26px; border: 1px solid var(--dsc-strong-line); border-radius: 999px; background: var(--dsw-alias-bg-layer-2, transparent); transition: background .16s ease, border-color .16s ease; }
+      .dsc-switch-track::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: var(--dsw-alias-label-secondary, currentColor); transition: transform .16s ease, background .16s ease; }
+      .dsc-switch input:checked + .dsc-switch-track { border-color: var(--dsw-alias-brand-primary, currentColor); background: color-mix(in srgb, var(--dsw-alias-brand-primary, #d99a2b) 28%, transparent); }
+      .dsc-switch input:checked + .dsc-switch-track::after { transform: translateX(20px); background: var(--dsw-alias-brand-primary, currentColor); }
+      .dsc-switch input:focus-visible + .dsc-switch-track { outline: 2px solid var(--dsw-alias-brand-primary, currentColor); outline-offset: 2px; }
+      .dsc-switch input:disabled + .dsc-switch-track { opacity: .48; cursor: not-allowed; }
+      .dsc-ttl-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .dsc-history-body { display: grid; gap: 12px; padding: 16px 20px 20px; }
+      .dsc-history-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+      .dsc-history-search { flex: 1 1 220px; min-width: 0; height: 38px; padding: 0 12px; border: 1px solid var(--dsc-strong-line); border-radius: 10px; background: var(--dsw-alias-bg-base, transparent); color: var(--dsc-text); font-size: 12px; outline: none; }
+      .dsc-history-search:focus-visible { border-color: var(--dsw-alias-brand-primary, currentColor); box-shadow: 0 0 0 1px var(--dsw-alias-brand-primary, currentColor); }
+      .dsc-history-count { font-size: 11px; color: var(--dsc-muted); white-space: nowrap; }
+      .dsc-history-list { display: grid; gap: 6px; }
+      .dsc-history-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 10px; width: 100%; padding: 10px 12px; border: 1px solid var(--dsc-line); border-radius: 10px; background: transparent; color: inherit; text-align: left; cursor: pointer; font: inherit; }
+      .dsc-history-row:hover, .dsc-history-row:focus-visible { background: var(--dsw-alias-bg-layer-2, transparent); border-color: var(--dsc-strong-line); outline: none; }
+      .dsc-history-main { display: grid; gap: 3px; min-width: 0; }
+      .dsc-history-name { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; }
+      .dsc-history-target { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 10px; color: var(--dsc-muted); }
+      .dsc-history-desc { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 11px; line-height: 1.55; color: var(--dsc-muted); }
+      .dsc-history-side { display: grid; justify-items: end; gap: 4px; font-size: 10px; color: var(--dsc-muted); white-space: nowrap; }
+      .dsc-history-badge { display: inline-flex; padding: 1px 6px; border: 1px solid var(--dsc-strong-line); border-radius: 999px; font-size: 10px; line-height: 15px; font-weight: 500; color: var(--dsc-muted); }
+      .dsc-history-badge[data-tone="active"] { color: var(--dsw-alias-state-success-primary, currentColor); }
+      .dsc-history-badge[data-tone="resident"] { color: var(--dsw-alias-brand-primary, currentColor); }
+      .dsc-history-empty { margin: 0; padding: 14px 4px; font-size: 12px; color: var(--dsc-muted); }
       @media (prefers-reduced-motion: no-preference) {
         .dsc-root > * { animation: dsc-rise .34s cubic-bezier(.16, 1, .3, 1) both; }
         .dsc-root > *:nth-child(2) { animation-delay: 55ms; }
@@ -375,6 +550,7 @@ window.__ModuleLoader__.load({
         .dsc-hero { grid-template-columns: 1fr; padding: 20px 18px 18px 22px; gap: 16px; }
         .dsc-version { justify-self: start; min-width: 106px; }
         .dsc-grid { grid-template-columns: 1fr; }
+        .dsc-ttl-grid { grid-template-columns: 1fr; }
         .dsc-field + .dsc-field { border-left: 0; }
         .dsc-field { padding: 17px 16px; }
         .dsc-panel-head { padding: 12px 16px; align-items: flex-start; }
@@ -386,11 +562,93 @@ window.__ModuleLoader__.load({
       }
     `;
 
+    const WORKSPACE_PANEL_ID = "skill-scout";
+    const DEFAULT_LIFECYCLE = Object.freeze({
+      longStayEnabled: false,
+      tempTtlMinutes: 30,
+      longStayTtlMinutes: 1440,
+    });
+
+    const tailEvents = { revision: 0, listeners: new Set() };
+    function bumpTailRevision() {
+      tailEvents.revision += 1;
+      for (const listener of Array.from(tailEvents.listeners)) {
+        try { listener(); } catch {}
+      }
+    }
+    function subscribeTailEvents(listener) {
+      tailEvents.listeners.add(listener);
+      return () => tailEvents.listeners.delete(listener);
+    }
+    function getTailRevision() {
+      return tailEvents.revision;
+    }
+
+    const detailStore = { detail: null, listeners: new Set() };
+    function subscribeDetail(listener) {
+      detailStore.listeners.add(listener);
+      return () => detailStore.listeners.delete(listener);
+    }
+    function getDetail() {
+      return detailStore.detail;
+    }
+    function setDetail(detail) {
+      detailStore.detail = detail && typeof detail === "object" ? detail : null;
+      for (const listener of Array.from(detailStore.listeners)) {
+        try { listener(); } catch {}
+      }
+    }
+    const detailLauncher = { open: null };
+    function openSkillDetails(detail) {
+      setDetail(detail);
+      try {
+        if (typeof detailLauncher.open === "function") detailLauncher.open(WORKSPACE_PANEL_ID);
+      } catch {}
+    }
+
+    function normalizeLifecycleSettings(raw) {
+      const value = raw && typeof raw === "object" ? raw : {};
+      const number = (input, fallback, min, max) => {
+        const num = typeof input === "number" && Number.isFinite(input) ? Math.round(input) : fallback;
+        return Math.min(max, Math.max(min, num));
+      };
+      return {
+        longStayEnabled: value.longStayEnabled === true,
+        tempTtlMinutes: number(value.tempTtlMinutes, DEFAULT_LIFECYCLE.tempTtlMinutes, 1, 1440),
+        longStayTtlMinutes: number(value.longStayTtlMinutes, DEFAULT_LIFECYCLE.longStayTtlMinutes, 5, 43200),
+      };
+    }
+
+    async function callSkillRpc(connection, endpoint, payload) {
+      if (!connection?.rpc || typeof connection.rpc.call !== "function") throw new Error("RPC unavailable");
+      const response = await connection.rpc.call(TURN_SKILLS_CHANNEL, endpoint, payload);
+      if (response && response.ok === false) {
+        throw new Error(response.error?.message || response.error?.code || "RPC failed");
+      }
+      return response?.ok === true ? (response.value ?? response) : response;
+    }
+
+    function formatLocalTime(value, lang) {
+      const ms = typeof value === "string" && value ? Date.parse(value) : NaN;
+      if (!Number.isFinite(ms)) return "—";
+      try {
+        return new Date(ms).toLocaleString(lang === "zh" ? "zh-CN" : "en-US", {
+          month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
+        });
+      } catch {
+        return new Date(ms).toISOString();
+      }
+    }
+
+    let ReactDOM = null;
+    try { ReactDOM = require("react-dom"); } catch {}
+
     const TURN_TAIL_CSS = `
       .dsc-tt-root {
+        position: relative;
         min-width: 0;
         max-width: 100%;
-        height: 24px;
+        min-height: 24px;
         display: flex;
         align-items: center;
         gap: 6px;
@@ -402,23 +660,124 @@ window.__ModuleLoader__.load({
       }
       .dsc-tt-mark { flex: none; display: inline-flex; }
       .dsc-tt-label { flex: none; font-weight: 500; }
-      .dsc-tt-items { display: inline-flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; }
+      .dsc-tt-items { display: inline-flex; align-items: center; gap: 4px; min-width: 0; overflow: visible; flex-wrap: wrap; }
+      .dsc-tt-wrap { position: relative; display: inline-flex; align-items: center; min-width: 0; }
       .dsc-tt-item {
         display: inline-flex;
         align-items: center;
         gap: 5px;
         min-width: 0;
-        max-width: 260px;
-        padding: 0 6px;
-        border-radius: var(--dsw-radius-sm, 4px);
+        max-width: 320px;
+        padding: 1px 6px;
+        border: 1px solid transparent;
+        border-radius: var(--dsw-radius-sm, 5px);
+        background: transparent;
         color: var(--dsw-alias-label-secondary, inherit);
+        font: inherit;
         font-size: 12px;
         line-height: 20px;
         white-space: nowrap;
+        cursor: default;
+      }
+      .dsc-tt-wrap:hover .dsc-tt-item, .dsc-tt-item[aria-expanded="true"] {
+        background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2, transparent));
+        border-color: var(--dsw-alias-border-l2, var(--dsc-line, transparent));
       }
       .dsc-tt-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .dsc-tt-state { flex: none; font-size: 11px; color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary, inherit)); }
       .dsc-tt-item[data-status="active"] .dsc-tt-state { color: var(--dsw-alias-state-success-primary, var(--dsw-alias-label-secondary, inherit)); }
+      .dsc-tt-badge {
+        flex: none;
+        padding: 0 5px;
+        border: 1px solid color-mix(in srgb, var(--dsw-alias-brand-primary, #d99a2b) 46%, transparent);
+        border-radius: 999px;
+        background: color-mix(in srgb, var(--dsw-alias-brand-primary, #d99a2b) 12%, transparent);
+        color: var(--dsw-alias-brand-primary, inherit);
+        font-size: 10px;
+        line-height: 15px;
+        font-weight: 600;
+        letter-spacing: .02em;
+      }
+      .dsc-tt-error { flex: none; font-size: 11px; color: var(--dsw-alias-state-error-primary, inherit); }
+      .dsc-tt-menu {
+        position: fixed;
+        z-index: 2147483000;
+        display: grid;
+        gap: 3px;
+        width: max-content;
+        min-width: 208px;
+        max-width: min(300px, calc(100vw - 16px));
+        padding: 6px;
+        border: 1px solid var(--dsw-alias-border-l2, var(--dsc-line, transparent));
+        border-radius: var(--dsw-radius-md, 10px);
+        background: var(--dsw-alias-bg-overlay, var(--dsw-alias-bg-base, #1f1f1f));
+        color: var(--dsw-alias-label-primary, inherit);
+        box-shadow: 0 10px 28px rgba(0, 0, 0, .28);
+        font-family: inherit;
+        font-size: 12px;
+        line-height: 18px;
+      }
+      .dsc-tt-menu-item {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        width: 100%;
+        min-height: 32px;
+        padding: 6px 9px;
+        border: 0;
+        border-radius: 7px;
+        background: transparent;
+        color: inherit;
+        font: inherit;
+        text-align: left;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      .dsc-tt-menu-item:hover:not(:disabled), .dsc-tt-menu-item:focus-visible { background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2, transparent)); outline: none; }
+      .dsc-tt-menu-item:disabled { opacity: .5; cursor: not-allowed; }
+      .dsc-tt-menu-hint { margin: 2px 9px 4px; color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary, inherit)); font-size: 11px; line-height: 1.45; white-space: normal; }
+      .dsc-tt-menu-error { margin: 2px 9px 4px; color: var(--dsw-alias-state-error-primary, #f87171); font-size: 11px; white-space: normal; }
+      @media (prefers-reduced-motion: no-preference) {
+        .dsc-tt-menu { animation: dsc-tt-pop .12s ease-out both; }
+      }
+      @keyframes dsc-tt-pop { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
+    `;
+
+    const DETAIL_CSS = `
+      .dsc-detail { display: grid; gap: 16px; width: 100%; max-width: 860px; color: var(--dsw-alias-label-primary, inherit); font-family: inherit; }
+      .dsc-detail * { box-sizing: border-box; }
+      .dsc-detail button { font: inherit; }
+      .dsc-detail-card { display: grid; gap: 16px; padding: 20px; border: 1px solid var(--dsw-alias-border-l1, transparent); border-radius: 16px; background: var(--dsw-alias-bg-layer-1, transparent); }
+      .dsc-detail-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 14px; }
+      .dsc-detail-title { margin: 0; font-size: 24px; line-height: 1.2; font-weight: 650; letter-spacing: -.02em; overflow-wrap: anywhere; }
+      .dsc-detail-eyebrow { margin: 0 0 8px; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 10px; letter-spacing: .12em; color: var(--dsw-alias-label-secondary, inherit); }
+      .dsc-detail-subtitle { margin: 8px 0 0; max-width: 66ch; font-size: 13px; line-height: 1.65; color: var(--dsw-alias-label-secondary, inherit); }
+      .dsc-detail-badges { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+      .dsc-detail-badge { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border: 1px solid var(--dsw-alias-border-l2, transparent); border-radius: 999px; font-size: 11px; line-height: 18px; color: var(--dsw-alias-label-secondary, inherit); }
+      .dsc-detail-badge[data-tone="active"] { border-color: color-mix(in srgb, var(--dsw-alias-state-success-primary, #34d399) 45%, transparent); color: var(--dsw-alias-state-success-primary, inherit); }
+      .dsc-detail-badge[data-tone="resident"] { border-color: color-mix(in srgb, var(--dsw-alias-brand-primary, #d99a2b) 46%, transparent); color: var(--dsw-alias-brand-primary, inherit); }
+      .dsc-detail-description { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.75; }
+      .dsc-detail-section-label { margin: 0 0 6px; font-size: 11px; font-weight: 600; letter-spacing: .04em; color: var(--dsw-alias-label-secondary, inherit); }
+      .dsc-detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; overflow: hidden; border: 1px solid var(--dsw-alias-border-l1, transparent); border-radius: 12px; background: var(--dsw-alias-border-l1, transparent); }
+      .dsc-detail-cell { display: grid; gap: 4px; min-width: 0; padding: 12px 14px; background: var(--dsw-alias-bg-layer-1, var(--dsw-alias-bg-base, transparent)); }
+      .dsc-detail-cell small { font-size: 10px; letter-spacing: .04em; color: var(--dsw-alias-label-secondary, inherit); }
+      .dsc-detail-cell strong { font-size: 12px; line-height: 1.55; font-weight: 550; overflow-wrap: anywhere; }
+      .dsc-detail-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+      .dsc-detail-link { color: var(--dsw-alias-state-business-primary, var(--dsw-alias-brand-primary, #6ea8fe)); text-decoration: none; overflow-wrap: anywhere; font-size: 12px; line-height: 1.6; }
+      .dsc-detail-link:hover { text-decoration: underline; }
+      .dsc-detail-note { margin: 0; font-size: 11px; line-height: 1.6; color: var(--dsw-alias-label-secondary, inherit); }
+      .dsc-detail-error { margin: 0; font-size: 12px; line-height: 1.55; color: var(--dsw-alias-state-error-primary, #f87171); }
+      .dsc-workspace { width: 100%; height: 100%; min-height: 0; overflow: auto; padding: 20px 24px 48px; background: var(--dsw-alias-bg-base, transparent); color: var(--dsw-alias-label-primary, inherit); }
+      .dsc-workspace-inner { display: grid; gap: 16px; width: 100%; max-width: 900px; margin: 0 auto; }
+      .dsc-workspace-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+      .dsc-workspace-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px 12px; min-width: 0; }
+      .dsc-workspace-heading strong { font-size: 15px; font-weight: 650; }
+      .dsc-workspace-heading span { font-size: 12px; color: var(--dsw-alias-label-secondary, inherit); }
+      @media (max-width: 640px) {
+        .dsc-detail-grid { grid-template-columns: 1fr; }
+        .dsc-workspace { padding: 14px 12px 32px; }
+        .dsc-detail-card { padding: 16px; }
+      }
     `;
 
     function TemporarySkillsTail(props) {
@@ -430,6 +789,30 @@ window.__ModuleLoader__.load({
       const lang = useLanguage(props?.locale);
       const dictionary = COPY[lang] || COPY.en;
       const [skills, setSkills] = React.useState([]);
+      const [settings, setSettings] = React.useState(DEFAULT_LIFECYCLE);
+      const [menu, setMenu] = React.useState(null);
+      const [busyId, setBusyId] = React.useState("");
+      const [error, setError] = React.useState("");
+      const closeTimer = React.useRef();
+      const revision = React.useSyncExternalStore(subscribeTailEvents, getTailRevision, getTailRevision);
+
+      const clearClose = React.useCallback(() => {
+        if (closeTimer.current !== undefined) {
+          clearTimeout(closeTimer.current);
+          closeTimer.current = undefined;
+        }
+      }, []);
+      const scheduleClose = React.useCallback(() => {
+        clearClose();
+        closeTimer.current = setTimeout(() => {
+          closeTimer.current = undefined;
+          setMenu((current) => {
+            if (!current || current.pinned) return current;
+            return null;
+          });
+        }, 180);
+      }, [clearClose]);
+      React.useEffect(() => () => clearClose(), [clearClose]);
 
       React.useEffect(() => {
         if (!closed || !sessionId || turnNumber === undefined || typeof connection?.rpc?.call !== "function") {
@@ -438,7 +821,7 @@ window.__ModuleLoader__.load({
         }
         let cancelled = false;
         Promise.resolve()
-          .then(() => connection.rpc.call(TURN_SKILLS_CHANNEL, "turn-skills", { sessionId }))
+          .then(() => connection.rpc.call(TURN_SKILLS_CHANNEL, "turn-skills", { sessionId, turn: turnNumber }))
           .then((response) => {
             if (cancelled) return;
             const value = response?.ok === true ? (response.value ?? response) : undefined;
@@ -446,14 +829,111 @@ window.__ModuleLoader__.load({
             const entry = turns.find((item) => Number(item?.turn) === turnNumber);
             const rows = Array.isArray(entry?.skills) ? entry.skills : [];
             setSkills(rows.filter((item) => item && typeof item.candidate_id === "string" && typeof item.name === "string"));
+            setSettings(normalizeLifecycleSettings(value?.settings));
           })
           .catch(() => {
             if (!cancelled) setSkills([]);
           });
         return () => { cancelled = true; };
-      }, [closed, connection, sessionId, turnNumber, seq]);
+      }, [closed, connection, sessionId, turnNumber, seq, revision]);
+
+      React.useEffect(() => {
+        if (!menu) return undefined;
+        const onKey = (event) => {
+          if (event.key === "Escape") {
+            clearClose();
+            setMenu(null);
+            setError("");
+          }
+        };
+        const onPointerDown = (event) => {
+          if (!menu.pinned) return;
+          const target = event?.target;
+          if (!target || typeof target.closest !== "function") return;
+          if (target.closest("[data-skill-menu]") || target.closest("[data-skill-pill]")) return;
+          clearClose();
+          setMenu(null);
+          setError("");
+        };
+        window.addEventListener("keydown", onKey);
+        if (typeof document !== "undefined") document.addEventListener("mousedown", onPointerDown, true);
+        return () => {
+          window.removeEventListener("keydown", onKey);
+          if (typeof document !== "undefined") document.removeEventListener("mousedown", onPointerDown, true);
+        };
+      }, [menu, closeTimer, clearClose]);
+
+      const anchorMenu = (event, candidateId, pinned = false) => {
+        const rect = event?.currentTarget?.getBoundingClientRect?.();
+        const winWidth = typeof window !== "undefined" && Number.isFinite(window.innerWidth) ? window.innerWidth : 1024;
+        const left = Math.max(8, Math.min((rect?.left ?? 16), Math.max(8, winWidth - 316)));
+        const top = Math.max(8, (rect?.bottom ?? 24) + 6);
+        clearClose();
+        setError("");
+        setMenu((current) => ({
+          candidateId,
+          left,
+          top,
+          pinned: pinned === true || (current?.candidateId === candidateId && current.pinned === true),
+        }));
+      };
+
+      const toggleMode = async (skill) => {
+        const target = skill.mode === "resident" ? "single" : "resident";
+        setBusyId(skill.candidate_id);
+        setError("");
+        try {
+          await callSkillRpc(connection, "set-skill-mode", { sessionId, candidateId: skill.candidate_id, mode: target, turn: turnNumber });
+          setMenu(null);
+          bumpTailRevision();
+        } catch {
+          setError(dictionary.tailError);
+        } finally {
+          setBusyId("");
+        }
+      };
 
       if (!closed || skills.length === 0) return null;
+
+      const menuSkill = menu ? skills.find((skill) => skill.candidate_id === menu.candidateId) : undefined;
+      let menuNode = null;
+      if (menu && menuSkill) {
+        const active = menuSkill.status !== "cleaned";
+        const resident = menuSkill.mode === "resident";
+        const busy = busyId === menuSkill.candidate_id;
+        const canToggle = active && !busy && (resident || settings.longStayEnabled);
+        const disabledHint = busy ? "" : (!active ? dictionary.tailToggleDisabledCleaned : (!resident && !settings.longStayEnabled ? dictionary.tailToggleDisabledOff : ""));
+        const menuContent = h("div", {
+          className: "dsc-tt-menu",
+          role: "menu",
+          "data-plugin": "skill-scout",
+          "aria-label": dictionary.tailMenuAria,
+          "data-skill-menu": "true",
+          style: { left: menu.left + "px", top: menu.top + "px" },
+          onMouseEnter: clearClose,
+          onMouseLeave: () => { if (!menu.pinned) scheduleClose(); },
+        },
+          h("button", {
+            type: "button", role: "menuitem", className: "dsc-tt-menu-item",
+            onClick: () => {
+              clearClose();
+              setMenu(null);
+              openSkillDetails({ candidateId: menuSkill.candidate_id, sessionId, turn: turnNumber });
+            },
+          }, dictionary.tailView),
+          h("button", {
+            type: "button", role: "menuitem", className: "dsc-tt-menu-item",
+            disabled: !canToggle,
+            onClick: () => { void toggleMode(menuSkill); },
+          }, busy ? dictionary.tailWorking : (resident ? dictionary.tailToggleSingle : dictionary.tailToggleResident)),
+          disabledHint ? h("p", { className: "dsc-tt-menu-hint" }, disabledHint) : null,
+          error ? h("p", { className: "dsc-tt-menu-error", role: "alert" }, error) : null,
+        );
+        menuNode = ReactDOM && typeof document !== "undefined" && typeof ReactDOM.createPortal === "function"
+          ? ReactDOM.createPortal(menuContent, document.body)
+          : menuContent;
+      }
+
       return h("div", { className: "dsc-tt-root", role: "group", "aria-label": dictionary.tailAria, "data-plugin": "skill-scout" },
         h("style", null, TURN_TAIL_CSS),
         h("span", { className: "dsc-tt-mark", "aria-hidden": "true" }, mark(14)),
@@ -461,20 +941,219 @@ window.__ModuleLoader__.load({
         h("span", { className: "dsc-tt-items" },
           skills.map((skill) => {
             const active = skill.status !== "cleaned";
+            const resident = skill.mode === "resident";
             const stateText = active ? dictionary.tailActive : dictionary.tailCleaned;
+            const badgeText = resident ? dictionary.tailResident : dictionary.tailSingle;
             return h("span", {
               key: skill.candidate_id,
-              className: "dsc-tt-item",
-              "data-status": active ? "active" : "cleaned",
-              title: `${skill.name} · ${skill.target || skill.candidate_id} · ${stateText}`,
-              "aria-label": `${dictionary.tailLabel}: ${skill.name} (${stateText})`,
+              className: "dsc-tt-wrap",
+              "data-skill-pill": skill.candidate_id,
+              onMouseEnter: (event) => anchorMenu(event, skill.candidate_id, false),
+              onMouseLeave: () => { if (!menu?.pinned || menu.candidateId !== skill.candidate_id) scheduleClose(); },
             },
-              h("span", { className: "dsc-tt-name" }, skill.name),
-              h("span", { className: "dsc-tt-state" }, stateText),
+              h("button", {
+                type: "button",
+                className: "dsc-tt-item",
+                "data-status": active ? "active" : "cleaned",
+                "data-mode": skill.mode,
+                "aria-haspopup": "menu",
+                "aria-expanded": menu?.candidateId === skill.candidate_id ? "true" : "false",
+                "aria-label": `${dictionary.tailLabel}: ${skill.name} (${stateText}; ${badgeText}) — ${dictionary.tailHint}`,
+                title: `${skill.name} · ${skill.target || skill.candidate_id} · ${stateText} · ${badgeText}`,
+                onFocus: (event) => anchorMenu(event, skill.candidate_id, false),
+                onBlur: () => { if (!menu?.pinned) scheduleClose(); },
+                onClick: (event) => {
+                  // A hover can already have opened the menu before the click lands;
+                  // clicking the pill therefore anchors it rather than toggling it closed.
+                  anchorMenu(event, skill.candidate_id, true);
+                },
+              },
+                h("span", { className: "dsc-tt-name" }, skill.name),
+                resident ? h("span", { className: "dsc-tt-badge" }, dictionary.tailResident) : null,
+                h("span", { className: "dsc-tt-state" }, stateText),
+              ),
             );
           }),
         ),
+        error && !menu ? h("span", { className: "dsc-tt-error", role: "alert" }, error) : null,
+        menuNode,
       );
+    }
+
+    function SkillDetailPage(props) {
+      const detail = props.detail;
+      const connection = props.connection;
+      const lang = useLanguage(props.locale);
+      const dictionary = COPY[lang] || COPY.en;
+      const [info, setInfo] = React.useState(null);
+      const [settings, setSettings] = React.useState(DEFAULT_LIFECYCLE);
+      const [loading, setLoading] = React.useState(true);
+      const [error, setError] = React.useState("");
+      const [busy, setBusy] = React.useState(false);
+      const [actionError, setActionError] = React.useState("");
+      const revision = React.useSyncExternalStore(subscribeTailEvents, getTailRevision, getTailRevision);
+
+      React.useEffect(() => {
+        let cancelled = false;
+        if (!detail?.candidateId) return undefined;
+        setLoading(true);
+        setError("");
+        Promise.resolve()
+          .then(() => callSkillRpc(connection, "skill-info", { candidateId: detail.candidateId, sessionId: detail.sessionId }))
+          .then((value) => {
+            if (cancelled) return;
+            if (!value?.skill) throw new Error("missing skill info");
+            setInfo(value.skill);
+            setSettings(normalizeLifecycleSettings(value.settings));
+            setLoading(false);
+          })
+          .catch(() => {
+            if (cancelled) return;
+            setInfo(null);
+            setError(dictionary.detailReadOnly);
+            setLoading(false);
+          });
+        return () => { cancelled = true; };
+      }, [connection, detail?.candidateId, detail?.sessionId, revision]);
+
+      const toggleMode = async () => {
+        if (!info || busy) return;
+        const target = info.mode === "resident" ? "single" : "resident";
+        setBusy(true);
+        setActionError("");
+        try {
+          await callSkillRpc(connection, "set-skill-mode", {
+            sessionId: detail?.sessionId || info.session_id,
+            candidateId: info.candidate_id,
+            mode: target,
+          });
+          setInfo((previous) => previous ? { ...previous, mode: target } : previous);
+          bumpTailRevision();
+        } catch {
+          setActionError(dictionary.tailError);
+        } finally {
+          setBusy(false);
+        }
+      };
+
+      if (loading) {
+        return h("div", { className: "dsc-detail", "data-plugin": "skill-scout-detail" },
+          h("style", null, CSS, DETAIL_CSS),
+          h("section", { className: "dsc-detail-card", role: "status", "aria-live": "polite", "aria-busy": "true" },
+            h("p", { className: "dsc-detail-eyebrow" }, dictionary.detailEyebrow),
+            h("p", { className: "dsc-detail-note" }, dictionary.detailLoading),
+            h("div", null, h("button", { type: "button", className: "dsc-button", onClick: props.onBack }, "← " + dictionary.detailBack)),
+          ),
+        );
+      }
+      if (!info) {
+        return h("div", { className: "dsc-detail", "data-plugin": "skill-scout-detail" },
+          h("style", null, CSS, DETAIL_CSS),
+          h("section", { className: "dsc-detail-card" },
+            h("p", { className: "dsc-detail-eyebrow" }, dictionary.detailEyebrow),
+            h("h2", { className: "dsc-detail-title" }, dictionary.detailTitle),
+            h("p", { className: "dsc-detail-error", role: "alert" }, error || dictionary.detailMissing),
+            h("div", { className: "dsc-detail-actions" },
+              h("button", { type: "button", className: "dsc-button", onClick: props.onBack }, "← " + dictionary.detailBack),
+            ),
+          ),
+        );
+      }
+
+      const active = info.status === "active";
+      const resident = info.mode === "resident";
+      const needsEnabled = !resident && !settings.longStayEnabled;
+      const canToggle = active && !busy && !needsEnabled;
+      const ttlMinutes = resident ? settings.longStayTtlMinutes : settings.tempTtlMinutes;
+      const stateText = active ? dictionary.detailStatusActive : dictionary.detailStatusCleaned;
+      const modeText = resident ? dictionary.detailModeResidentValue : dictionary.detailModeSingleValue;
+      const toggleLabel = busy ? dictionary.detailToggleBusy : (resident ? dictionary.detailToggleToSingle : dictionary.detailToggleToResident);
+      const hint = active ? (needsEnabled ? dictionary.detailToggleOffHint : "") : dictionary.detailToggleCleanedHint;
+
+      return h("div", { className: "dsc-detail", "data-plugin": "skill-scout-detail", "data-candidate-id": info.candidate_id },
+        h("style", null, CSS, DETAIL_CSS),
+        h("section", { className: "dsc-detail-card" },
+          h("div", { className: "dsc-detail-head" },
+            h("div", { style: { minWidth: "0" } },
+              h("p", { className: "dsc-detail-eyebrow" }, dictionary.detailEyebrow),
+              h("h2", { className: "dsc-detail-title" }, info.name || dictionary.detailTitle),
+              h("p", { className: "dsc-detail-subtitle" }, dictionary.detailSubtitle),
+            ),
+            h("div", { className: "dsc-detail-badges" },
+              h("span", { className: "dsc-detail-badge", "data-tone": active ? "active" : "cleaned" }, stateText),
+              h("span", { className: "dsc-detail-badge", "data-tone": resident ? "resident" : "single" }, modeText),
+            ),
+          ),
+          h("div", null,
+            h("p", { className: "dsc-detail-section-label" }, dictionary.detailDescription),
+            h("p", { className: "dsc-detail-description" }, info.description || dictionary.detailNoDescription),
+          ),
+          info.source_url ? h("div", null,
+            h("p", { className: "dsc-detail-section-label" }, dictionary.detailSource),
+            h("a", { className: "dsc-detail-link", href: info.source_url, target: "_blank", rel: "noopener noreferrer" }, dictionary.detailOpenSource + " ↗"),
+            h("p", { className: "dsc-detail-note", style: { marginTop: "4px", overflowWrap: "anywhere" } }, info.source_url),
+            h("p", { className: "dsc-detail-note", style: { marginTop: "4px" } }, dictionary.detailExternalNote),
+          ) : null,
+          h("div", { className: "dsc-detail-grid" },
+            h("div", { className: "dsc-detail-cell" }, h("small", null, dictionary.detailMode), h("strong", null, modeText)),
+            h("div", { className: "dsc-detail-cell" }, h("small", null, dictionary.detailStatus), h("strong", null, stateText)),
+            h("div", { className: "dsc-detail-cell" }, h("small", null, dictionary.detailTarget), h("strong", null, info.target || info.candidate_id)),
+            h("div", { className: "dsc-detail-cell" }, h("small", null, dictionary.detailExpiry), h("strong", null, dictionary.detailExpiryValue.replace("{minutes}", String(ttlMinutes)))),
+            h("div", { className: "dsc-detail-cell" }, h("small", null, dictionary.detailActivated), h("strong", null, formatLocalTime(info.activated_at, lang))),
+            h("div", { className: "dsc-detail-cell" }, h("small", null, dictionary.detailLastUsed), h("strong", null, formatLocalTime(info.last_used_at, lang))),
+          ),
+          h("div", { className: "dsc-detail-actions" },
+            h("button", {
+              type: "button", className: "dsc-button dsc-button-primary",
+              disabled: !canToggle,
+              onClick: () => { void toggleMode(); },
+              title: hint || undefined,
+            }, toggleLabel),
+            h("button", { type: "button", className: "dsc-button", onClick: props.onBack }, "← " + dictionary.detailBack),
+          ),
+          hint ? h("p", { className: "dsc-detail-note" }, hint) : null,
+          actionError ? h("p", { className: "dsc-detail-error", role: "alert" }, actionError) : null,
+        ),
+      );
+    }
+
+    function SkillWorkspace(props) {
+      const lang = useLanguage(props.locale);
+      const dictionary = COPY[lang] || COPY.en;
+      const detail = React.useSyncExternalStore(subscribeDetail, getDetail, getDetail);
+      const closeWorkspace = () => {
+        try { props.onBack?.(); } catch {}
+      };
+      return h("div", { className: "dsc-workspace", "data-plugin": "skill-scout-workspace" },
+        h("style", null, CSS, DETAIL_CSS),
+        h("div", { className: "dsc-workspace-inner" },
+          h("div", { className: "dsc-workspace-bar" },
+            h("div", { className: "dsc-workspace-heading" },
+              h("strong", null, dictionary.workspaceTitle),
+              h("span", null, dictionary.workspaceSubtitle),
+            ),
+            h("button", { type: "button", className: "dsc-button", onClick: closeWorkspace }, "← " + dictionary.workspaceBack),
+          ),
+          detail
+            ? h(SkillDetailPage, {
+                detail,
+                connection: props.connection,
+                locale: props.locale,
+                onBack: () => setDetail(null),
+              })
+            : h(SettingsSection, {
+                scope: props.scope,
+                locale: props.locale,
+                connection: props.connection,
+                showHistory: true,
+              }),
+        ),
+      );
+    }
+
+    function SkillWorkspaceIcon(props) {
+      const size = typeof props?.size === "number" && props.size > 0 ? props.size : 16;
+      return h("span", { "data-dsh-plugin": "dsh-skill-scout", style: { display: "inline-flex" } }, mark(size));
     }
 
     function isChineseLocale(value) {
@@ -580,6 +1259,9 @@ window.__ModuleLoader__.load({
       return {
         minDownloads: clampNumber(value.minDownloads, RECOMMENDED.minDownloads, LIMITS.minDownloads),
         minStars: clampNumber(value.minStars, RECOMMENDED.minStars, LIMITS.minStars),
+        longStayEnabled: value.longStayEnabled === true,
+        tempTtlMinutes: clampNumber(value.tempTtlMinutes, DEFAULT_LIFECYCLE.tempTtlMinutes, LIMITS.tempTtlMinutes),
+        longStayTtlMinutes: clampNumber(value.longStayTtlMinutes, DEFAULT_LIFECYCLE.longStayTtlMinutes, LIMITS.longStayTtlMinutes),
       };
     }
 
@@ -587,19 +1269,33 @@ window.__ModuleLoader__.load({
       return {
         minDownloads: String(settings.minDownloads),
         minStars: String(settings.minStars),
+        longStayEnabled: settings.longStayEnabled === true,
+        tempTtlMinutes: String(settings.tempTtlMinutes),
+        longStayTtlMinutes: String(settings.longStayTtlMinutes),
       };
     }
 
     function parseDraft(draft) {
       const downloadsText = String(draft.minDownloads ?? "").trim();
       const starsText = String(draft.minStars ?? "").trim();
+      const tempText = String(draft.tempTtlMinutes ?? "").trim();
+      const longText = String(draft.longStayTtlMinutes ?? "").trim();
       const downloads = Number(downloadsText);
       const stars = Number(starsText);
+      const tempTtl = Number(tempText);
+      const longTtl = Number(longText);
       const downloadsValid = downloadsText !== "" && Number.isInteger(downloads)
         && downloads >= LIMITS.minDownloads.min && downloads <= LIMITS.minDownloads.max;
       const starsValid = starsText !== "" && Number.isInteger(stars)
         && stars >= LIMITS.minStars.min && stars <= LIMITS.minStars.max;
-      return { downloads, stars, downloadsValid, starsValid };
+      const tempValid = tempText !== "" && Number.isInteger(tempTtl)
+        && tempTtl >= LIMITS.tempTtlMinutes.min && tempTtl <= LIMITS.tempTtlMinutes.max;
+      const longValid = longText !== "" && Number.isInteger(longTtl)
+        && longTtl >= LIMITS.longStayTtlMinutes.min && longTtl <= LIMITS.longStayTtlMinutes.max;
+      return {
+        downloads, stars, tempTtl, longTtl,
+        downloadsValid, starsValid, tempValid, longValid,
+      };
     }
 
     function sleep(ms) {
@@ -639,6 +1335,96 @@ window.__ModuleLoader__.load({
       return h("span", { "aria-hidden": "true", style: { display: "inline-flex", alignItems: "center", justifyContent: "center", width: size + "px", height: size + "px" } }, mark(size));
     }
 
+    function SkillHistoryPanel(props) {
+      const lang = useLanguage(props.locale);
+      const dictionary = COPY[lang] || COPY.en;
+      const [items, setItems] = React.useState([]);
+      const [loading, setLoading] = React.useState(true);
+      const [error, setError] = React.useState(false);
+      const [query, setQuery] = React.useState("");
+      const revision = React.useSyncExternalStore(subscribeTailEvents, getTailRevision, getTailRevision);
+      React.useEffect(() => {
+        let cancelled = false;
+        setLoading(true);
+        setError(false);
+        Promise.resolve()
+          .then(() => callSkillRpc(props.connection, "history", {}))
+          .then((value) => {
+            if (cancelled) return;
+            setItems(Array.isArray(value?.items) ? value.items.filter((item) => item && typeof item.candidate_id === "string") : []);
+            setLoading(false);
+          })
+          .catch(() => {
+            if (cancelled) return;
+            setError(true);
+            setLoading(false);
+          });
+        return () => { cancelled = true; };
+      }, [props.connection, revision]);
+
+      const normalizedQuery = query.trim().toLowerCase();
+      const visible = normalizedQuery
+        ? items.filter((item) => [item.name, item.target, item.description, item.source_url].filter(Boolean).join(" ").toLowerCase().includes(normalizedQuery))
+        : items;
+
+      return h("section", { className: "dsc-panel dsc-history", key: "history", "data-plugin": "skill-scout-history" },
+        h("div", { className: "dsc-panel-head" },
+          h("div", { className: "dsc-panel-heading" },
+            h("span", { className: "dsc-panel-title" }, dictionary.historyTitle),
+            h("span", { className: "dsc-panel-meta" }, dictionary.historyMeta),
+          ),
+        ),
+        h("div", { className: "dsc-history-body" },
+          h("p", { className: "dsc-hint", style: { margin: 0 } }, dictionary.historyHint),
+          h("div", { className: "dsc-history-tools" },
+            h("input", {
+              className: "dsc-history-search",
+              type: "search",
+              value: query,
+              placeholder: dictionary.historySearchPlaceholder,
+              "aria-label": dictionary.historySearchAria,
+              onChange: (event) => setQuery(event.target.value),
+            }),
+            h("span", { className: "dsc-history-count", role: "status" },
+              loading ? dictionary.detailLoading : dictionary.historyCount.replace("{shown}", String(visible.length)).replace("{total}", String(items.length)),
+            ),
+            h("button", { type: "button", className: "dsc-button", style: { minHeight: "38px", padding: "0 12px" }, onClick: bumpTailRevision }, dictionary.historyRefresh),
+          ),
+          error ? h("p", { className: "dsc-detail-error", role: "alert" }, dictionary.historyLoadError) : null,
+          !loading && !error && items.length === 0 ? h("p", { className: "dsc-history-empty" }, dictionary.historyEmpty) : null,
+          !loading && !error && items.length > 0 && visible.length === 0 ? h("p", { className: "dsc-history-empty" }, dictionary.historyNoMatch) : null,
+          visible.length > 0 ? h("div", { className: "dsc-history-list", role: "list" },
+            visible.map((item, index) => {
+              const active = item.status === "active";
+              const resident = item.mode === "resident";
+              return h("button", {
+                key: `${item.session_id || "session"}-${item.turn || 0}-${item.candidate_id}-${index}`,
+                type: "button",
+                className: "dsc-history-row",
+                role: "listitem",
+                title: dictionary.historyOpenHint,
+                onClick: () => openSkillDetails({ candidateId: item.candidate_id, sessionId: item.session_id, turn: item.turn }),
+              },
+                h("span", { className: "dsc-history-main" },
+                  h("span", { className: "dsc-history-name" },
+                    h("span", null, item.name || item.candidate_id),
+                    h("span", { className: "dsc-history-badge", "data-tone": active ? "active" : "cleaned" }, active ? dictionary.historyActive : dictionary.historyCleaned),
+                    resident ? h("span", { className: "dsc-history-badge", "data-tone": "resident" }, dictionary.historyResident) : h("span", { className: "dsc-history-badge" }, dictionary.historySingle),
+                  ),
+                  h("span", { className: "dsc-history-target" }, item.target || item.candidate_id),
+                  item.description ? h("span", { className: "dsc-history-desc" }, item.description) : null,
+                ),
+                h("span", { className: "dsc-history-side" },
+                  h("span", null, formatLocalTime(item.activated_at, lang)),
+                  h("span", null, dictionary.historyOpenHint + " ↗"),
+                ),
+              );
+            }),
+          ) : null,
+        ),
+      );
+    }
+
     function SettingsSection(props) {
       const scope = props.scope;
       const snapshot = useScope(scope);
@@ -664,10 +1450,10 @@ window.__ModuleLoader__.load({
 
       React.useEffect(() => {
         if (!dirty && !saving && !loading) setDraft(toDraft(hostValue));
-      }, [hostValue.minDownloads, hostValue.minStars, loading, dirty, saving]);
+      }, [hostValue.minDownloads, hostValue.minStars, hostValue.longStayEnabled, hostValue.tempTtlMinutes, hostValue.longStayTtlMinutes, loading, dirty, saving]);
 
       const parsed = parseDraft(draft);
-      const valid = parsed.downloadsValid && parsed.starsValid;
+      const valid = parsed.downloadsValid && parsed.starsValid && parsed.tempValid && parsed.longValid;
       const formatNumber = (value) => {
         try { return new Intl.NumberFormat(lang === "zh" ? "zh-CN" : "en-US").format(value); }
         catch { return String(value); }
@@ -680,7 +1466,11 @@ window.__ModuleLoader__.load({
       };
 
       const resetRecommended = () => {
-        setDraft(toDraft(RECOMMENDED));
+        setDraft((previous) => ({
+          ...previous,
+          minDownloads: String(RECOMMENDED.minDownloads),
+          minStars: String(RECOMMENDED.minStars),
+        }));
         setDirty(true);
         setFeedback(null);
       };
@@ -698,11 +1488,17 @@ window.__ModuleLoader__.load({
           setFeedback({ tone: "error", text: t("invalidFix") });
           return;
         }
-        const target = { minDownloads: parsed.downloads, minStars: parsed.stars };
+        const target = {
+          minDownloads: parsed.downloads,
+          minStars: parsed.stars,
+          longStayEnabled: draft.longStayEnabled === true,
+          tempTtlMinutes: parsed.tempTtl,
+          longStayTtlMinutes: parsed.longTtl,
+        };
         setSaving(true);
         setFeedback({ tone: "info", text: t("saving") });
         try {
-          for (const field of ["minDownloads", "minStars"]) {
+          for (const field of ["minDownloads", "minStars", "longStayEnabled", "tempTtlMinutes", "longStayTtlMinutes"]) {
             if (target[field] === hostValue[field]) continue;
             const ok = await commitWithRetry(scope, field, target[field]);
             if (!ok) throw new Error("config-set-not-confirmed");
@@ -755,6 +1551,8 @@ window.__ModuleLoader__.load({
       const feedbackTone = feedback ? feedback.tone : dirty ? "warn" : "idle";
       const fields = parsed.downloadsValid ? "" : t("invalid", { min: LIMITS.minDownloads.min, max: LIMITS.minDownloads.max });
       const starsError = parsed.starsValid ? "" : t("invalid", { min: LIMITS.minStars.min, max: LIMITS.minStars.max });
+      const tempError = parsed.tempValid ? "" : t("invalid", { min: LIMITS.tempTtlMinutes.min, max: LIMITS.tempTtlMinutes.max });
+      const longError = parsed.longValid ? "" : t("invalid", { min: LIMITS.longStayTtlMinutes.min, max: LIMITS.longStayTtlMinutes.max });
 
       if (loading) {
         return h("div", { className: "dsc-root", "data-plugin": SECTION_ID },
@@ -853,6 +1651,84 @@ window.__ModuleLoader__.load({
             h("p", { className: "dsc-footer-note" }, t("footerNote")),
           ),
         ),
+        h("section", { className: "dsc-panel", key: "lifecycle" },
+          h("div", { className: "dsc-panel-head" },
+            h("div", { className: "dsc-panel-heading" },
+              h("span", { className: "dsc-panel-title" }, t("longLifeTitle")),
+              h("span", { className: "dsc-panel-meta" }, t("longLifeMeta")),
+            ),
+          ),
+          h("div", { className: "dsc-switch-row" },
+            h("div", { className: "dsc-switch-copy" },
+              h("label", { className: "dsc-switch-title", htmlFor: "dsc-long-stay" },
+                h("span", null, t("longStayLabel")),
+                h("span", { className: "dsc-switch-state", "data-on": draft.longStayEnabled ? "true" : "false" },
+                  draft.longStayEnabled ? t("longStayOn") : t("longStayOff"),
+                ),
+              ),
+              h("p", { className: "dsc-hint", id: "dsc-long-stay-hint", style: { margin: 0 } }, t("longStayHint")),
+            ),
+            h("label", { className: "dsc-switch" },
+              h("input", {
+                type: "checkbox",
+                id: "dsc-long-stay",
+                checked: draft.longStayEnabled,
+                disabled: disabled,
+                "aria-describedby": "dsc-long-stay-hint",
+                onChange: (event) => updateDraft({ longStayEnabled: event.target.checked }),
+              }),
+              h("span", { className: "dsc-switch-track", "aria-hidden": "true" }),
+            ),
+          ),
+          h("p", { className: "dsc-hint", style: { padding: "14px 20px 0", margin: 0 } }, t("longLifeDesc")),
+          h("div", { className: "dsc-ttl-grid" },
+            h("div", { className: "dsc-field" },
+              h("label", { className: "dsc-field-label", htmlFor: "dsc-temp-ttl" }, h("span", null, t("ttlShortLabel"))),
+              h("div", { className: "dsc-input-row" },
+                h("input", {
+                  className: "dsc-input",
+                  id: "dsc-temp-ttl",
+                  type: "number",
+                  inputMode: "numeric",
+                  min: LIMITS.tempTtlMinutes.min,
+                  max: LIMITS.tempTtlMinutes.max,
+                  step: 1,
+                  value: draft.tempTtlMinutes,
+                  disabled: disabled,
+                  "aria-invalid": parsed.tempValid ? undefined : "true",
+                  "aria-describedby": "dsc-temp-ttl-hint" + (parsed.tempValid ? "" : " dsc-temp-ttl-error"),
+                  onChange: (event) => updateDraft({ tempTtlMinutes: event.target.value }),
+                }),
+                h("span", { className: "dsc-unit", "aria-hidden": "true" }, t("ttlUnit")),
+              ),
+              h("p", { className: "dsc-hint", id: "dsc-temp-ttl-hint" }, t("ttlShortHint")),
+              parsed.tempValid ? null : h("p", { className: "dsc-error", id: "dsc-temp-ttl-error" }, tempError),
+            ),
+            h("div", { className: "dsc-field" },
+              h("label", { className: "dsc-field-label", htmlFor: "dsc-long-ttl" }, h("span", null, t("ttlLongLabel"))),
+              h("div", { className: "dsc-input-row" },
+                h("input", {
+                  className: "dsc-input",
+                  id: "dsc-long-ttl",
+                  type: "number",
+                  inputMode: "numeric",
+                  min: LIMITS.longStayTtlMinutes.min,
+                  max: LIMITS.longStayTtlMinutes.max,
+                  step: 1,
+                  value: draft.longStayTtlMinutes,
+                  disabled: disabled,
+                  "aria-invalid": parsed.longValid ? undefined : "true",
+                  "aria-describedby": "dsc-long-ttl-hint" + (parsed.longValid ? "" : " dsc-long-ttl-error"),
+                  onChange: (event) => updateDraft({ longStayTtlMinutes: event.target.value }),
+                }),
+                h("span", { className: "dsc-unit", "aria-hidden": "true" }, t("ttlUnit")),
+              ),
+              h("p", { className: "dsc-hint", id: "dsc-long-ttl-hint" }, t("ttlLongHint")),
+              parsed.longValid ? null : h("p", { className: "dsc-error", id: "dsc-long-ttl-error" }, longError),
+            ),
+          ),
+        ),
+        props.showHistory ? h(SkillHistoryPanel, { connection: props.connection, locale: props.locale }) : null,
       );
     }
 
@@ -862,6 +1738,12 @@ window.__ModuleLoader__.load({
         const locale = typeof ctx.get === "function" ? ctx.get("locale") : undefined;
         const connection = ctx.connection ?? (typeof ctx.get === "function" ? ctx.get("connection") : undefined);
         const scope = resolveScope(ctx);
+        detailLauncher.open = (panelId) => {
+          try {
+            const layout = typeof ctx.get === "function" ? ctx.get("layout") : undefined;
+            if (layout && typeof layout.selectPanel === "function") layout.selectPanel(panelId);
+          } catch {}
+        };
         const title = () => {
           const lang = currentLanguage(locale);
           return (COPY[lang] || COPY.en).sectionTitle;
@@ -871,7 +1753,7 @@ window.__ModuleLoader__.load({
           id: SECTION_ID,
           order: 250,
           label: title,
-          inject: () => ({ scope, locale }),
+          inject: () => ({ scope, locale, connection }),
         }, SettingsSection), "dsh-skill-scout: settings section");
         ctx.slots.inject("settings.section.icon", () => ctx.slots.register({
           name: "settings.section.icon",
@@ -893,6 +1775,28 @@ window.__ModuleLoader__.load({
             };
           },
         }, TemporarySkillsTail), "dsh-skill-scout: temporary skills turn tail");
+        ctx.slots.inject("main", () => ctx.slots.register({
+          name: "main",
+          key: WORKSPACE_PANEL_ID,
+          inject: () => ({
+            scope,
+            locale,
+            connection,
+            onBack: () => {
+              try {
+                const layout = typeof ctx.get === "function" ? ctx.get("layout") : undefined;
+                if (layout && typeof layout.selectPanel === "function") layout.selectPanel("conversation");
+              } catch {}
+            },
+          }),
+        }, SkillWorkspace), "dsh-skill-scout: skill scout workspace");
+        ctx.slots.inject("sidebar.panellist", () => ctx.slots.register({
+          name: "sidebar.panellist",
+          id: WORKSPACE_PANEL_ID,
+          order: 26,
+          label: title,
+          inject: () => ({}),
+        }, SkillWorkspaceIcon), "dsh-skill-scout: sidebar entry");
       },
     };
   },
