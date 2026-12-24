@@ -20,7 +20,7 @@
 - `SKILL.md`：给代理的完整工作流与硬规则（安装后由 DSH 的 `skill` 工具加载）。
 - `scripts/skill_scout.py`：仅用 Python 标准库；负责检索、市场主 API 取数、声誉门槛、安全解包、静态审计、激活门、清理。
 - `references/security-policy.md`：数据来源、规则类型、证据字段与限制。
-- `tests/test_skill_scout.py`：24 个离线测试（恶意样本、无害误报校准、ZIP 路径穿越/符号链接/体积上限、声誉阈值、激活门、篡改检测、清理边界）。
+- `tests/test_skill_scout.py`：30 个离线测试（恶意样本、无害误报校准、ZIP 路径穿越/符号链接/体积上限、声誉阈值、激活门、篡改检测、清理边界、任务路由、关键词规范化、口碑排序）。
 
 ## 使用
 
@@ -81,6 +81,11 @@ python -m unittest discover -s tests -v
 
 - `activate` 的 JSON 记录新增 `skill_name`（来自候选报告中的技能显示名），供插件回合尾部「临时技能」栏展示。
 - 临时使用仍不写入 DSH 技能注册表；回合尾部只显示当前会话对应回合的临时调用历史，清理后标记为已清理。
+
+### 1.1.0 任务路由与精准检索
+
+- 新增本地命令 `route "<用户任务>" --json`：判断 `needs_skill`，跳过问候、基础问答、定义/辨析、简单计算、教程问答、推荐清单和普通网页搜索；识别 PPT（含误拼 `ptt`）、Word/PDF、Excel、数据分析、编程、游戏、大范围文件查找/整理等任务，输出类别、关键词、最多 4 组建议检索词。
+- `search` 自动做 `ptt→ppt` 规范化；结果按 `reputation.eligible` 优先、`recommendation.score`（下载 45% + 技能级评价 35% + 查询覆盖 20%）排序，并附带分项依据；门槛与安全审计门保持不变。
 
 ## 已知限制
 

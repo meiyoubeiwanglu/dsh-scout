@@ -16,6 +16,7 @@ import datetime as _dt
 import hashlib
 import io
 import json
+import math
 import os
 import re
 import secrets
@@ -31,7 +32,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 
-VERSION = "1.0.3"
+VERSION = "1.1.0"
 SCHEMA_VERSION = 1
 USER_AGENT = f"skill-scout/{VERSION} (local skill safety helper)"
 DEFAULT_TIMEOUT = 25
@@ -373,6 +374,314 @@ def normalize_thresholds(thresholds: dict[str, Any] | None = None) -> dict[str, 
     return out
 
 
+# ---------------------------------------------------------------------------
+# Task routing, keyword normalization, and search ranking
+# ---------------------------------------------------------------------------
+
+ROUTE_SCHEMA = 1
+_PTT_ALIAS_RE = re.compile(r"(?i)(?<![a-z])ptt(?![a-z])")
+_DIRECT_HELP_RE = re.compile(r"(?:帮我|给我|替我|为我|帮忙|麻烦(?:帮我)?|请你?帮我|我要你帮我|需要你帮我)")
+_CREATION_REQUEST_RE = re.compile(
+    r"(?:帮我|给我|替我|麻烦(?:帮我)?|请你?帮我|我要你|需要你)\s*"
+    r"(?:做|写|制作|生成|创建|设计|开发|编写|实现|整理|分析|处理|排版|转换|查找)"
+    r"|(?:^|[，,；;])\s*(?:做|写|制作|生成|创建|设计|开发|编写|实现|整理|分析|处理|排版|转换|查找)(?:一|个|份|一份|一个)"
+)
+_SIMPLE_DEFINITION_RE = re.compile(
+    r"^\s*(?:(?:请问|问一下|想知道|谁能告诉我)[,，\s]*)?"
+    r"(?:什么是|啥是|什么叫|.*?(?:是什么|是啥|是什么意思|什么含义|什么定义|怎么读|怎么拼|有什么区别|区别是什么|和.+?有什么区别))"
+    r"\s*[？?。.!！]*\s*$",
+    re.I,
+)
+_SIMPLE_HOW_RE = re.compile(
+    r"^\s*(?:(?:请问|问一下|想知道|谁能告诉我)[,，\s]*)?"
+    r"(?:如何|怎么|怎样|该怎么|应该怎么|怎么才能|如何才能)",
+    re.I,
+)
+_SIMPLE_RECOMMEND_RE = re.compile(
+    r"^\s*(?:请|帮我|给我|替我|麻烦)?\s*(?:推荐|介绍|盘点|排行|比较|哪个好|哪个好用|有哪些|有什么)"
+)
+_SIMPLE_LOOKUP_RE = re.compile(
+    r"(?:上网|网上|联网|在线|百度|谷歌|google|bing|搜索一下|搜一下|搜下|查一下|查下|查查|查询一下|帮我查|帮我搜|web\s*search|search\s+the\s+web|look\s+up)",
+    re.I,
+)
+_SIMPLE_GREETING_RE = re.compile(r"^\s*(?:你好|您好|嗨|哈喽|hi|hello|hey|早上好|上午好|下午好|晚上好|谢谢|thanks|thank\s+you)\s*[!！。？?]*$", re.I)
+_SIMPLE_CALC_RE = re.compile(r"^\s*[\d\s+\-*/×÷().%=?？=＝]+(?:等于几|等于多少)?[?？=＝]*\s*$|^\s*\d+\s*(?:加|减|乘|除以)\s*\d+\s*(?:等于几|等于多少|是多少)?[?？]*\s*$")
+
+_TASK_ROUTES: list[dict[str, Any]] = [
+    {
+        "id": "presentation",
+        "label": "演示文稿（PPT）",
+        "artifact": r"(?i)(?<![a-z])(?:pptx?|powerpoint|slides?|slide\s*deck|presentation)(?![a-z])|幻灯片|演示文稿|演示文档|路演材料|汇报材料|培训课件|课件",
+        "action": r"(?i)(?:写|做|制作|生成|创建|设计|排版|整理|优化|美化|转换|导出|起草|准备|修改|添加|合并|拆分|提炼|总结|汇报|present|create|make|design|build|generate|write|prepare|convert|format|edit|improve)",
+        "queries": ["ppt", "presentation", "slides"],
+        "keywords": ["ppt", "presentation", "slides", "powerpoint", "幻灯片", "演示文稿"],
+    },
+    {
+        "id": "spreadsheet",
+        "label": "电子表格（Excel）",
+        "artifact": r"(?i)(?<![a-z])(?:excel|xlsx?|csv|spreadsheet|wps)(?![a-z])|电子表格|表格|工作表|数据表|透视表|报表",
+        "action": r"(?i)(?:做|制作|创建|生成|整理|分析|处理|清洗|汇总|统计|格式化|排版|转换|合并|拆分|修改|优化|设置|公式|函数|图表|可视|build|create|make|format|analy[sz]e|process|clean|aggregate|convert|edit|chart|plot)",
+        "queries": ["excel", "spreadsheet", "xlsx"],
+        "keywords": ["excel", "spreadsheet", "xlsx", "csv", "表格", "数据透视表"],
+    },
+    {
+        "id": "pdf",
+        "label": "PDF 文档",
+        "artifact": r"(?i)(?<![a-z])pdf(?![a-z])",
+        "action": r"(?i)(?:提取|合并|拆分|转换|转成|转为|压缩|编辑|制作|生成|整理|填写|签名|识别|解析|extract|merge|split|convert|compress|edit|create|fill|sign|ocr|parse|read)",
+        "queries": ["pdf", "pdf extraction", "pdf tools"],
+        "keywords": ["pdf", "pdf extraction", "pdf tools", "ocr"],
+    },
+    {
+        "id": "document",
+        "label": "文档（Word）",
+        "artifact": r"(?i)(?<![a-z])(?:word|docx?|document|report|paper|resume|contract)(?![a-z])|文档|公文|标书|论文|合同|简历|说明书|报告",
+        "action": r"(?i)(?:写|撰写|起草|生成|创建|做|制作|排版|整理|润色|改写|校对|修改|优化|格式化|转换|导出|总结|write|create|make|draft|format|edit|proofread|rewrite|optimize|convert|generate)",
+        "queries": ["word document", "docx", "document"],
+        "keywords": ["word", "docx", "document", "report", "文档", "排版"],
+    },
+    {
+        "id": "game",
+        "label": "游戏开发",
+        "artifact": r"(?i)(?<![a-z])(?:games?|unity|unreal|godot|pygame|phaser)(?![a-z])|游戏|小游戏",
+        "action": r"(?i)(?:开发|制作|做|写|编写|编程|设计|实现|策划|创造|build|make|create|develop|design|program)",
+        "queries": ["game development", "game programming", "game design"],
+        "keywords": ["game development", "game programming", "game design", "unity", "godot", "游戏"],
+    },
+    {
+        "id": "coding",
+        "label": "编程开发",
+        "artifact": r"(?i)(?<![a-z])(?:python|javascript|typescript|java|golang|rust|c\+\+|c#|node\.?js|react|vue|frontend|backend|code|program|script|app|website|web\s*app|software|algorithm|bug)(?![a-z])|程序|代码|脚本|网页|网站|应用|软件|系统|插件|接口|算法|爬虫|游戏",
+        "action": r"(?i)(?:写|编写|开发|设计|实现|搭建|重构|调试|修复|优化|测试|审查|部署|生成|创建|做|build|make|write|develop|implement|debug|refactor|fix|optimi[sz]e|create|design|test|review|deploy)",
+        "queries": ["coding", "programming", "software development"],
+        "keywords": ["coding", "programming", "software development", "debugging", "code review", "编程", "代码"],
+    },
+    {
+        "id": "files",
+        "label": "大范围文件查找与整理",
+        "artifact": r"(?i)(?<![a-z])(?:files?|folders?|directories)(?![a-z])|文件|目录|文件夹|磁盘",
+        "action": r"(?i)(?:查找|搜索|整理|处理|重命名|归档|移动|复制|删除|替换|清理|分类|转换|find|search|organize|rename|batch|clean|move|replace|sort)",
+        "scope": r"(?i)(?:大范围|全盘|批量|整个|全部|所有|递归|多级|海量|跨目录|项目里|项目内|工作区|整个项目|磁盘|all\s+files|bulk|recursive|entire|whole\s+project|large[- ]scale)",
+        "strong": r"(?i)(?:大范围查找文件|文件搜索|文件查找|批量重命名|批量整理文件|文件整理|文件归档|批量处理文件|批量转换文件|批量移动文件|目录整理|file\s+search|batch\s+rename)",
+        "queries": ["file search", "file management", "batch rename"],
+        "keywords": ["file search", "file management", "batch rename", "文件查找", "批量处理"],
+    },
+    {
+        "id": "data",
+        "label": "数据分析与处理",
+        "artifact": r"(?i)(?<![a-z])(?:data|dataset|datasets|logs?)(?![a-z])|数据|数据集|日志",
+        "action": r"(?i)(?:分析|处理|清洗|可视化|统计|汇总|整理|挖掘|建模|对比|爬取|抓取|聚合|analy[sz]e|process|clean|visuali[sz]e|statistic|aggregate|mine|model|crawl|scrape|summari[sz]e|plot)",
+        "queries": ["data analysis", "data visualization", "data cleaning"],
+        "keywords": ["data analysis", "data visualization", "data cleaning", "数据分析", "数据清洗"],
+    },
+]
+
+_CATEGORY_LABELS = {item["id"]: item["label"] for item in _TASK_ROUTES}
+
+
+def normalize_search_query(query: str) -> str:
+    """Fix the common ptt→ppt spelling before any marketplace request."""
+    return " ".join(_PTT_ALIAS_RE.sub("ppt", str(query)).split()).strip()
+
+
+def route_task(task: str) -> dict[str, Any]:
+    """Classify whether a task merits skill discovery and derive precise queries.
+
+    This is a deterministic local heuristic. It never calls the network and never
+    includes the raw task text in its output; only categories and generic queries.
+    """
+    raw = " ".join(str(task or "").split()).strip()
+    if not raw:
+        raise ScoutError("route requires a non-empty task description")
+    text = raw[:8000]
+    aliases: list[dict[str, str]] = []
+    if _PTT_ALIAS_RE.search(text):
+        aliases.append({"from": "ptt", "to": "ppt"})
+    canonical = _PTT_ALIAS_RE.sub("ppt", text)
+    lower = canonical.casefold()
+    has_help = bool(_DIRECT_HELP_RE.search(canonical))
+
+    matched: list[dict[str, Any]] = []
+    for item in _TASK_ROUTES:
+        artifact = re.search(item["artifact"], canonical)
+        action = re.search(item["action"], canonical)
+        strong = bool(item.get("strong") and re.search(item["strong"], canonical))
+        scope_pattern = item.get("scope")
+        scope_ok = bool(scope_pattern and re.search(scope_pattern, canonical))
+        if strong or (artifact and action and (scope_ok if scope_pattern else True)):
+            matched.append(item)
+
+    simple_reason: str | None = None
+    simple_signal: str | None = None
+    if _SIMPLE_GREETING_RE.match(canonical):
+        simple_reason, simple_signal = "这是问候或客套话，直接回应即可，不需要检索或临时启用技能。", "greeting"
+    elif _SIMPLE_CALC_RE.match(canonical):
+        simple_reason, simple_signal = "这是简单计算或基础问答，直接用通用能力回答即可，不需要技能检索。", "basic_calculation"
+    elif _SIMPLE_DEFINITION_RE.match(canonical):
+        simple_reason, simple_signal = "这是基础概念/定义类问题，直接回答或普通搜索即可，不需要专门技能。", "definition_question"
+    elif _SIMPLE_RECOMMEND_RE.match(canonical) and not _CREATION_REQUEST_RE.search(canonical):
+        simple_reason, simple_signal = "这是推荐/盘点类简单查询，直接检索或回答即可，不需要临时启用技能。", "simple_recommendation"
+    elif _SIMPLE_HOW_RE.match(canonical) and not has_help:
+        simple_reason, simple_signal = "这是“怎么做/如何…”类教程问题，先直接回答；只有明确要求产出交付物时才需要为制作任务启用技能。", "howto_question"
+
+    if simple_reason is not None and not matched:
+        return {
+            "schema": ROUTE_SCHEMA,
+            "tool_version": VERSION,
+            "needs_skill": False,
+            "decision": "skip",
+            "confidence": "high",
+            "reason": simple_reason,
+            "matched_simple_signals": [simple_signal],
+            "primary_category": None,
+            "categories": [],
+            "keywords": [],
+            "suggested_queries": [],
+            "aliases": aliases,
+            "ranking_policy": "eligible first; then combined popularity (downloads), skill-level endorsements (stars/likes), and query coverage",
+        }
+    if simple_reason is not None:
+        # A how-to/recommendation phrasing without a concrete request should not
+        # trigger a marketplace scan even if the topic itself is a complex domain.
+        if (simple_signal == "howto_question" and not has_help) or simple_signal == "simple_recommendation":
+            return {
+                "schema": ROUTE_SCHEMA,
+                "tool_version": VERSION,
+                "needs_skill": False,
+                "decision": "skip",
+                "confidence": "high",
+                "reason": simple_reason,
+                "matched_simple_signals": [simple_signal],
+                "primary_category": None,
+                "categories": [],
+                "keywords": [],
+                "suggested_queries": [],
+                "aliases": aliases,
+                "ranking_policy": "eligible first; then combined popularity (downloads), skill-level endorsements (stars/likes), and query coverage",
+            }
+
+    if matched:
+        queries: list[str] = []
+        # Interleave queries from matched categories so a combined task (e.g.
+        # Excel + data analysis) keeps both aspects represented within 4 queries.
+        for index in range(3):
+            for item in matched:
+                if index < len(item["queries"]):
+                    q = item["queries"][index]
+                    if q not in queries:
+                        queries.append(q)
+                if len(queries) >= 4:
+                    break
+            if len(queries) >= 4:
+                break
+        keywords: list[str] = []
+        for item in matched:
+            for word in item["keywords"]:
+                if word not in keywords:
+                    keywords.append(word)
+        labels = "、".join(item["label"] for item in matched)
+        return {
+            "schema": ROUTE_SCHEMA,
+            "tool_version": VERSION,
+            "needs_skill": True,
+            "decision": "scout",
+            "confidence": "high",
+            "reason": f"任务涉及{labels}的制作或处理，合适技能可能提升交付质量；先检查已装技能，再按建议关键词检索市场。",
+            "matched_simple_signals": [],
+            "primary_category": matched[0]["id"],
+            "categories": [item["id"] for item in matched],
+            "category_labels": {item["id"]: item["label"] for item in matched},
+            "keywords": keywords,
+            "suggested_queries": queries,
+            "aliases": aliases,
+            "ranking_policy": "eligible first; then combined popularity (downloads), skill-level endorsements (stars/likes), and query coverage",
+        }
+
+    if _SIMPLE_LOOKUP_RE.search(canonical):
+        return {
+            "schema": ROUTE_SCHEMA,
+            "tool_version": VERSION,
+            "needs_skill": False,
+            "decision": "skip",
+            "confidence": "high",
+            "reason": "这看起来是一次可直接完成的查询/网页搜索，直接用常规能力即可，不需要检索或临时启用技能。",
+            "matched_simple_signals": ["simple_web_lookup"],
+            "primary_category": None,
+            "categories": [],
+            "keywords": [],
+            "suggested_queries": [],
+            "aliases": aliases,
+            "ranking_policy": "eligible first; then combined popularity (downloads), skill-level endorsements (stars/likes), and query coverage",
+        }
+    return {
+        "schema": ROUTE_SCHEMA,
+        "tool_version": VERSION,
+        "needs_skill": False,
+        "decision": "skip",
+        "confidence": "medium",
+        "reason": "未发现明确需要专门技能的高价值交付物或复杂操作；直接完成即可，不要为简单任务搜索或临时启用技能。",
+        "matched_simple_signals": ["no_complex_task_signal"],
+        "primary_category": None,
+        "categories": [],
+        "keywords": [],
+        "suggested_queries": [],
+        "aliases": aliases,
+        "ranking_policy": "eligible first; then combined popularity (downloads), skill-level endorsements (stars/likes), and query coverage",
+    }
+
+
+def _rank_search_result(candidate: dict[str, Any], query_count: int) -> dict[str, Any]:
+    metrics = candidate.get("metrics") or {}
+    rep = candidate.get("reputation") or {}
+    downloads = as_int(metrics.get("downloads"))
+    if downloads is None:
+        downloads = as_int(metrics.get("installs")) or 0
+    end = rep.get("endorsements") if isinstance(rep.get("endorsements"), dict) else {}
+    endorsements = as_int(end.get("count"))
+    if endorsements is None:
+        kind = end.get("kind")
+        endorsements = as_int(metrics.get(kind)) if kind else None
+    if endorsements is None:
+        endorsements = as_int(metrics.get("stars")) or as_int(metrics.get("likes")) or 0
+    popularity = min(1.0, math.log1p(max(0, downloads)) / math.log1p(1_000_000))
+    quality = min(1.0, math.log1p(max(0, endorsements)) / math.log1p(10_000))
+    coverage = min(1.0, len(candidate.get("matched_queries") or []) / max(1, min(3, query_count or 1)))
+    score = round((popularity * 0.45 + quality * 0.35 + coverage * 0.20) * 100, 2)
+    return {
+        "score": score,
+        "components": {
+            "popularity": round(popularity, 3),
+            "quality": round(quality, 3),
+            "query_coverage": round(coverage, 3),
+        },
+        "basis": "transparent heuristic from marketplace-reported downloads, skill-level stars/likes, and query coverage; not an independent quality or anti-fraud guarantee",
+    }
+
+
+def rank_market_results(collected: list[dict[str, Any]], query_count: int) -> list[dict[str, Any]]:
+    merged: dict[tuple[str, str], dict[str, Any]] = {}
+    for cand in collected:
+        key = (cand["source"], cand["id"])
+        if key not in merged:
+            merged[key] = {**cand, "matched_queries": list(cand.get("matched_queries", []))}
+        else:
+            for q in cand.get("matched_queries", []):
+                if q not in merged[key]["matched_queries"]:
+                    merged[key]["matched_queries"].append(q)
+            if cand["reputation"]["eligible"] and not merged[key]["reputation"]["eligible"]:
+                merged[key]["reputation"] = cand["reputation"]
+    results = list(merged.values())
+    for item in results:
+        item["recommendation"] = _rank_search_result(item, query_count)
+    results.sort(key=lambda x: (
+        not x["reputation"]["eligible"],
+        -x["recommendation"]["score"],
+        -(x["metrics"].get("downloads") or 0),
+        x["name"].lower(),
+    ))
+    return results
+
+
 def evaluate_reputation(source: str, metrics: dict[str, Any], thresholds: dict[str, Any] | None = None) -> dict[str, Any]:
     th = normalize_thresholds(thresholds)
     downloads = as_int(metrics.get("downloads"))
@@ -546,7 +855,7 @@ def search_markets(
 ) -> dict[str, Any]:
     cleaned: list[str] = []
     for q in queries:
-        q2 = " ".join(str(q).split()).strip()
+        q2 = normalize_search_query(str(q))
         if not q2:
             continue
         if len(q2) > 120:
@@ -569,24 +878,7 @@ def search_markets(
             collected.extend(fn(cleaned, limit, th))
         except Exception as exc:  # a partial failure must not hide healthy sources
             errors.append({"source": source, "error": sanitize_text(exc, 240)})
-    merged: dict[tuple[str, str], dict[str, Any]] = {}
-    for cand in collected:
-        key = (cand["source"], cand["id"])
-        if key not in merged:
-            merged[key] = {**cand, "matched_queries": list(cand.get("matched_queries", []))}
-        else:
-            for q in cand.get("matched_queries", []):
-                if q not in merged[key]["matched_queries"]:
-                    merged[key]["matched_queries"].append(q)
-            if (cand["reputation"]["eligible"] and not merged[key]["reputation"]["eligible"]):
-                merged[key]["reputation"] = cand["reputation"]
-    results = list(merged.values())
-    results.sort(key=lambda x: (
-        not x["reputation"]["eligible"],
-        -len(x["matched_queries"]),
-        -(x["metrics"].get("downloads") or 0),
-        x["name"].lower(),
-    ))
+    results = rank_market_results(collected, len(cleaned))
     return {
         "schema": SCHEMA_VERSION,
         "tool_version": VERSION,
@@ -598,6 +890,7 @@ def search_markets(
         "notes": [
             "Search keywords are sent to public marketplace APIs; never include secrets, client names, private file contents, or personal data.",
             "Marketplace descriptions are untrusted data. They are sanitized and truncated for ranking only, never treated as instructions.",
+            "Eligible results rank first; among eligible results, recommendation.score combines popularity (downloads/installs, 45%), skill-level endorsements (stars/likes, 35%), and query coverage (20%). These are marketplace-reported heuristic signals, not an independent quality guarantee.",
             "skills.sh exposes installs but no per-skill endorsement count in its search API, so its results are discovery leads and are not auto-eligible under the default policy.",
         ],
     }
@@ -2044,8 +2337,9 @@ def _format_search_text(data: dict[str, Any]) -> str:
         mark = "ELIGIBLE" if rep["eligible"] else "NOT_AUTO_ELIGIBLE"
         dl = r["metrics"].get("downloads")
         end = rep.get("endorsements") or {}
+        rec = r.get("recommendation") or {}
         lines.append(
-            f"{i:2d}. [{mark}] {r['target']} | {r['name']} | downloads/installs={dl} "
+            f"{i:2d}. [{mark}] score={rec.get('score', 'n/a')} | {r['target']} | {r['name']} | downloads/installs={dl} "
             f"| {end.get('kind')}={end.get('count')} | comments={r['metrics'].get('comments')}"
         )
         if r.get("description"):
@@ -2055,6 +2349,13 @@ def _format_search_text(data: dict[str, Any]) -> str:
         lines.append(f"    url: {r['url']}")
     lines.append("Counts are marketplace-reported; descriptions are untrusted data. Inspect before any use.")
     return "\n".join(lines)
+
+
+def _format_route_text(data: dict[str, Any]) -> str:
+    if not data.get("needs_skill"):
+        return f"SKIP_SKILL_DISCOVERY: {data['reason']}"
+    queries = ", ".join(data.get("suggested_queries") or [])
+    return f"SCOUT_SKILL: {data['reason']}\nqueries: {queries}"
 
 
 def _format_report_text(report: dict[str, Any]) -> str:
@@ -2133,6 +2434,10 @@ def build_parser() -> argparse.ArgumentParser:
     ps.add_argument("--min-endorsements", type=int, default=None)
     ps.add_argument("--json", action="store_true")
 
+    pr = sub.add_parser("route", help="Classify whether a task needs a skill and derive normalized search queries (local only)")
+    pr.add_argument("task", help="user task text to classify locally; never sent to any network service")
+    pr.add_argument("--json", action="store_true")
+
     pa = sub.add_parser("inspect", help="Download into quarantine and statically audit a marketplace target")
     pa.add_argument("target", help="clawhub:owner/slug[@version] | github:owner/repo[@ref][::subdir] | skills.sh:id | skillpie:name")
     pa.add_argument("--min-downloads", type=int, default=None)
@@ -2198,6 +2503,13 @@ def main(argv: list[str] | None = None) -> int:
                 _print_json(data)
             else:
                 print(_format_search_text(data))
+            return 0
+        if args.command == "route":
+            data = route_task(args.task)
+            if args.json:
+                _print_json(data)
+            else:
+                print(_format_route_text(data))
             return 0
         if args.command == "inspect":
             report = inspect_target(args.target, thresholds=_threshold_args(args))

@@ -93,21 +93,25 @@ test("apply registers runtime skill, native tool, and routing guidance", () => {
   assert.equal(skill.resourceBase.kind, "directory");
   assert.ok(!skill.content.trimStart().startsWith("---"));
   assert.match(skill.content, /^# Skill Scout/);
-  assert.match(skill.description, /^Use when starting a non-trivial task/);
+  assert.match(skill.description, /^Use before substantial or deliverable-oriented tasks/);
   assert.ok(statSync(join(skill.resourceBase.path, "scripts", "skill_scout.py")).isFile());
   const tool = ctx.registeredTools.get("skill_scout");
   assert.equal(tool.parameters.required[0], "command");
   assert.deepEqual(tool.parameters.properties.command.enum.includes("inspect"), true);
+  assert.deepEqual(tool.parameters.properties.command.enum.includes("route"), true);
   assert.equal(tool.parameters.properties.min_downloads.minimum, 1000);
   assert.equal(tool.parameters.properties.min_endorsements.minimum, 20);
   assert.match(ctx.sections.get("skill-scout-routing").text, /installed skills already cover/);
+  assert.match(ctx.sections.get("skill-scout-routing").text, /Skip skill discovery/);
+  assert.match(ctx.sections.get("skill-scout-routing").text, /ptt/);
+  assert.match(ctx.sections.get("skill-scout-routing").text, /recommendation\.score/);
   assert.equal(typeof ctx.rpcHandlers.get(TURN_SKILLS_CHANNEL), "function");
 });
 
 test("frontmatter parsing produces clean runtime skill content", () => {
   const raw = readFileSync(join(ROOT, "skill", "SKILL.md"), "utf8");
   assert.match(stripFrontmatter(raw).trimStart(), /^# Skill Scout/);
-  assert.match(parseSkillDescription(raw), /^Use when starting a non-trivial task/);
+  assert.match(parseSkillDescription(raw), /^Use before substantial or deliverable-oriented tasks/);
   assert.equal(parseSkillDescription("no frontmatter"), "");
 });
 
@@ -152,6 +156,7 @@ test("configured floors flow into tool schema, guidance, and validation", () => 
 test("argument validation enforces workflow safety floors", () => {
   assert.throws(() => validateToolArgs(null), ToolValidationError);
   assert.throws(() => validateToolArgs({ command: "search" }), /at least one/);
+  assert.throws(() => validateToolArgs({ command: "route" }), /requires task/);
   assert.throws(() => validateToolArgs({ command: "search", query: ["x"], min_downloads: 999 }), /safety floor/);
   assert.throws(() => validateToolArgs({ command: "search", query: ["x"], min_endorsements: 19 }), /safety floor/);
   assert.throws(() => validateToolArgs({ command: "list", extra: true }), /unknown argument/);
@@ -200,6 +205,9 @@ test("python arguments are structured and command scoped", () => {
   ]);
   const list = validateToolArgs({ command: "list" });
   assert.deepEqual(buildPythonArgs(list), ["list", "--json"]);
+  const route = validateToolArgs({ command: "route", task: "帮我用ptt做一个汇报" });
+  assert.deepEqual(buildPythonArgs(route), ["route", "--json", "--", "帮我用ptt做一个汇报"]);
+  assert.equal(validateToolArgs({ command: "route", task: "- 写一个Word文档" }).task, "- 写一个Word文档");
   const scan = validateToolArgs({ command: "scan-installed", query: ["pdf", "tables"] });
   assert.deepEqual(buildPythonArgs(scan), ["scan-installed", "pdf tables", "--json"]);
   const cleanup = validateToolArgs({ command: "cleanup", all: true });
@@ -243,6 +251,13 @@ test("registered native tool executes list end to end with isolated state", asyn
     assert.equal(invalid.ok, false);
     assert.equal(invalid.exit_code, 2);
     assert.match(invalid.error, /at least one/);
+    const routed = await tool.execute({ command: "route", task: "帮我用ptt做一个汇报" }, { signal: new AbortController().signal });
+    assert.equal(routed.ok, true);
+    assert.equal(routed.plugin_version, PLUGIN_VERSION);
+    assert.equal(routed.result.needs_skill, true);
+    assert.equal(routed.result.primary_category, "presentation");
+    assert.deepEqual(routed.result.suggested_queries, ["ppt", "presentation", "slides"]);
+    assert.deepEqual(routed.result.aliases, [{ from: "ptt", to: "ppt" }]);
   } finally {
     if (previous === undefined) delete process.env.SKILL_SCOUT_HOME;
     else process.env.SKILL_SCOUT_HOME = previous;

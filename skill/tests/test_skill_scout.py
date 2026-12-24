@@ -324,6 +324,113 @@ class ReputationAndSearchTests(unittest.TestCase):
         self.assertIn("skills.sh", out["source_errors"][0]["source"])
 
 
+class TaskRoutingAndRankingTests(unittest.TestCase):
+    def test_route_positive_categories_and_queries(self) -> None:
+        cases = [
+            ("帮我做一份关于人工智能的PPT", "presentation", "ppt"),
+            ("帮我把这份Word文档排版一下", "document", "word document"),
+            ("分析这份Excel表格里的销售数据并做图表", "spreadsheet", "excel"),
+            ("编写一个贪吃蛇小游戏", "game", "game development"),
+            ("帮我用Python写一个脚本修复这个bug", "coding", "programming"),
+            ("在整个项目里大范围查找所有引用这个API的文件并批量整理", "files", "file search"),
+            ("帮我清洗并分析这批数据，生成可视化图表", "data", "data analysis"),
+        ]
+        for task, category, query in cases:
+            with self.subTest(task=task):
+                r = ss.route_task(task)
+                self.assertTrue(r["needs_skill"])
+                self.assertEqual(r["decision"], "scout")
+                self.assertEqual(r["primary_category"], category)
+                self.assertIn(category, r["categories"])
+                self.assertIn(query, r["suggested_queries"])
+                self.assertTrue(1 <= len(r["suggested_queries"]) <= 4)
+
+    def test_route_ptt_typo_is_normalized_to_ppt(self) -> None:
+        r = ss.route_task("帮我用ptt做一个汇报")
+        self.assertTrue(r["needs_skill"])
+        self.assertEqual(r["primary_category"], "presentation")
+        self.assertEqual(r["aliases"], [{"from": "ptt", "to": "ppt"}])
+        self.assertEqual(r["suggested_queries"], ["ppt", "presentation", "slides"])
+        self.assertEqual(ss.normalize_search_query("PTT slides"), "ppt slides")
+
+    def test_route_simple_tasks_are_skipped(self) -> None:
+        for task in [
+            "你好",
+            "1+1等于几",
+            "什么是PPT？",
+            "PPT和Word有什么区别",
+            "如何写PPT",
+            "怎么用Excel做透视表",
+            "帮我上网搜索一下最新AI新闻",
+            "查一下今天北京天气",
+            "推荐几个好玩的游戏",
+            "推荐一个做PPT的软件",
+            "帮我推荐一个做PPT的软件",
+        ]:
+            with self.subTest(task=task):
+                r = ss.route_task(task)
+                self.assertFalse(r["needs_skill"])
+                self.assertEqual(r["decision"], "skip")
+                self.assertEqual(r["suggested_queries"], [])
+
+    def test_simple_question_plus_concrete_deliverable_routes_to_scout(self) -> None:
+        r = ss.route_task("帮我上网搜索资料然后做一个PPT")
+        self.assertTrue(r["needs_skill"])
+        self.assertEqual(r["primary_category"], "presentation")
+        r2 = ss.route_task("写一份Word报告并分析其中的数据")
+        self.assertEqual(r2["primary_category"], "document")
+        self.assertIn("data", r2["categories"])
+        self.assertLessEqual(len(r2["suggested_queries"]), 4)
+
+    def test_search_applies_ptt_alias_before_network_and_ranks_popularity_and_quality(self) -> None:
+        def cand(cid: str, downloads: int, stars: int, *, eligible: bool = True, queries: list[str] | None = None) -> dict:
+            return {
+                "source": "clawhub", "id": cid, "name": cid,
+                "metrics": {"downloads": downloads, "stars": stars},
+                "reputation": {"eligible": eligible, "endorsements": {"kind": "stars", "count": stars}},
+                "matched_queries": queries or ["ppt"],
+            }
+        captured: list[str] = []
+        def fake_claw(queries: list[str], limit: int, thresholds: dict) -> list[dict]:
+            captured.extend(queries)
+            return [
+                cand("popular-low-rated", 50000, 25),
+                cand("lower-popular-high-rated", 12000, 500),
+                cand("both-high", 48000, 450, queries=["ppt", "presentation", "slides"]),
+            ]
+        with mock.patch.object(ss, "_search_clawhub_live", side_effect=fake_claw), \
+             mock.patch.object(ss, "_search_skills_sh_live", return_value=[]), \
+             mock.patch.object(ss, "_search_skillpie_live", return_value=[]):
+            out = ss.search_markets(["ptt"], limit=5)
+        self.assertEqual(captured, ["ppt"])
+        self.assertEqual(out["queries"], ["ppt"])
+        ranked = out["results"]
+        self.assertEqual(ranked[0]["id"], "both-high")
+        self.assertEqual(ranked[1]["id"], "lower-popular-high-rated")
+        self.assertEqual(ranked[2]["id"], "popular-low-rated")
+        self.assertIn("recommendation", ranked[0])
+        self.assertTrue(60 < ranked[0]["recommendation"]["score"] <= 100)
+        self.assertEqual(ranked[0]["reputation"]["eligible"], True)
+        notes = " ".join(out["notes"])
+        self.assertIn("popularity", notes)
+        self.assertIn("endorsements", notes)
+
+    def test_ranking_keeps_ineligible_results_after_eligible(self) -> None:
+        def cand(cid: str, eligible: bool, downloads: int, stars: int) -> dict:
+            return {
+                "source": "clawhub", "id": cid, "name": cid,
+                "metrics": {"downloads": downloads, "stars": stars},
+                "reputation": {"eligible": eligible, "endorsements": {"kind": "stars", "count": stars}},
+                "matched_queries": ["ppt"],
+            }
+        ranked = ss.rank_market_results([
+            cand("ineligible-huge", False, 9_000_000, 100_000),
+            cand("eligible-small", True, 1500, 25),
+            cand("eligible-big", True, 30000, 300),
+        ], 1)
+        self.assertEqual([x["id"] for x in ranked], ["eligible-big", "eligible-small", "ineligible-huge"])
+
+
 class ActivationAndInventoryTests(unittest.TestCase):
     def _make_report(self, state: Path) -> tuple[str, Path, dict]:
         cid = "cand-clean-001"
