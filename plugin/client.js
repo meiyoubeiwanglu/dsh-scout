@@ -4,7 +4,7 @@ window.__ModuleLoader__.load({
     const React = require("react");
     const h = React.createElement;
 
-    const PLUGIN_VERSION = "1.5.0";
+    const PLUGIN_VERSION = "1.5.1";
     const SECTION_ID = "skill-scout";
     const TURN_SKILLS_CHANNEL = "/dsh-skill-scout/turn-skills";
     const RECOMMENDED = Object.freeze({ minDownloads: 1000, minStars: 20 });
@@ -441,7 +441,8 @@ window.__ModuleLoader__.load({
           .then(() => connection.rpc.call(TURN_SKILLS_CHANNEL, "turn-skills", { sessionId }))
           .then((response) => {
             if (cancelled) return;
-            const turns = response?.ok === true && Array.isArray(response.turns) ? response.turns : [];
+            const value = response?.ok === true ? (response.value ?? response) : undefined;
+            const turns = Array.isArray(value?.turns) ? value.turns : [];
             const entry = turns.find((item) => Number(item?.turn) === turnNumber);
             const rows = Array.isArray(entry?.skills) ? entry.skills : [];
             setSkills(rows.filter((item) => item && typeof item.candidate_id === "string" && typeof item.name === "string"));

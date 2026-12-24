@@ -9,7 +9,7 @@ import z from "@deepseek-ai/schemastery";
 const execFileAsync = promisify(execFile);
 
 export const name = "dsh-skill-scout";
-export const PLUGIN_VERSION = "1.5.0";
+export const PLUGIN_VERSION = "1.5.1";
 
 export const SETTINGS_LIMITS = Object.freeze({
   minDownloads: { min: 100, max: 10_000_000 },
@@ -316,9 +316,12 @@ function registerTurnSkillsRpc(ctx) {
     const connection = connectionCtx?.connection ?? (typeof connectionCtx?.get === "function" ? connectionCtx.get("connection") : undefined);
     if (!connection?.rpc || typeof connection.rpc.handle !== "function") return;
     connection.rpc.handle(TURN_SKILLS_CHANNEL, (endpoint, payload) => {
-      if (endpoint !== "turn-skills") return { ok: false, error: "unknown endpoint" };
+      if (endpoint !== "turn-skills") {
+        return { ok: false, error: { code: "bad-request", message: "unknown endpoint", details: {} } };
+      }
       const sessionId = isPlainObject(payload) && typeof payload.sessionId === "string" ? payload.sessionId : "";
-      return { ok: true, turns: readTurnSkills(sessionId) };
+      // DSH RPC handlers return an envelope; the client unwraps response.value.
+      return { ok: true, value: { turns: readTurnSkills(sessionId) } };
     });
   });
 }

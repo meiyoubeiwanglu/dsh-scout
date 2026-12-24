@@ -301,7 +301,7 @@ test("client module registers paired settings section and icon without side effe
     };
     const fakeScope = { getSnapshot: () => ({ value: {}, writable: true }), subscribe: () => () => {}, set: async () => true };
     const fakeForms = { get: (key) => (key === "skill-scout" ? fakeScope : undefined) };
-    const fakeConnection = { rpc: { call: async () => ({ ok: true, turns: [] }) } };
+    const fakeConnection = { rpc: { call: async () => ({ ok: true, value: { turns: [] } }) } };
     const ctx = {
       connection: fakeConnection,
       get(key) {
@@ -388,7 +388,7 @@ test("temporary skill usage is grouped by session and turn, then marked cleaned"
     const ctx = makeFakeCtx();
     apply(ctx);
     const handler = ctx.rpcHandlers.get(TURN_SKILLS_CHANNEL);
-    assert.deepEqual(handler("turn-skills", { sessionId: "session-demo" }), { ok: true, turns: rows });
+    assert.deepEqual(handler("turn-skills", { sessionId: "session-demo" }), { ok: true, value: { turns: rows } });
     assert.equal(handler("unknown", {}).ok, false);
 
     assert.equal(recordTurnSkillOutcome(exec, { command: "cleanup", candidate_id: first.candidate_id }, ok({ removed: true })), true);
@@ -408,6 +408,81 @@ test("temporary skill usage is grouped by session and turn, then marked cleaned"
     if (previous === undefined) delete process.env.SKILL_SCOUT_HOME;
     else process.env.SKILL_SCOUT_HOME = previous;
     rmSync(state, { recursive: true, force: true });
+  }
+});
+
+test("turn-tail component renders RPC envelope rows for a closed turn", async () => {
+  let definition;
+  globalThis.window = { __ModuleLoader__: { load(value) { definition = value; } } };
+  try {
+    const cells = [];
+    let cursor = 0;
+    let effects = [];
+    const fakeReact = {
+      createElement(type, props, ...children) {
+        return { type, props: props || {}, children: children.flat(Infinity).filter((child) => child !== null && child !== undefined && child !== false) };
+      },
+      useState(initial) {
+        const index = cursor++;
+        if (!(index in cells)) cells[index] = typeof initial === "function" ? initial() : initial;
+        return [cells[index], (next) => { cells[index] = typeof next === "function" ? next(cells[index]) : next; }];
+      },
+      useEffect(fn) { effects.push(fn); },
+      useMemo(fn) { return fn(); },
+      useSyncExternalStore(_subscribe, getSnapshot) { return getSnapshot(); },
+    };
+    const treeText = (node) => {
+      if (node === null || node === undefined || node === false) return "";
+      if (typeof node === "string" || typeof node === "number") return String(node);
+      if (Array.isArray(node)) return node.map(treeText).join(" ");
+      return treeText(node.children || []);
+    };
+    const row = {
+      candidate_id: "clawhub-owner-demo-1-abcd1234",
+      name: "markdown-converter",
+      target: "clawhub:owner/demo@1.0.0",
+      activated_at: "2026-12-24T10:54:02Z",
+      status: "active",
+    };
+    const rpcCalls = [];
+    const fakeConnection = {
+      rpc: {
+        async call(channel, endpoint, payload) {
+          rpcCalls.push({ channel, endpoint, payload });
+          return { ok: true, value: { turns: [{ turn: 26, skills: [row] }] } };
+        },
+      },
+    };
+    const fakeLocale = { getSnapshot: () => ({ active: "zh-CN" }), subscribe: () => () => {} };
+    const registrations = [];
+    const ctx = {
+      connection: fakeConnection,
+      get(key) { return key === "locale" ? fakeLocale : undefined; },
+      slots: {
+        inject(_name, callback) { return callback(); },
+        register(options, component) { registrations.push({ options, component }); return () => {}; },
+      },
+    };
+    await import(`../client.js?tail-test=${Date.now()}`);
+    definition.factory((id) => { assert.equal(id, "react"); return fakeReact; }).apply(ctx);
+    const tail = registrations.find((item) => item.options.name === "conversation.chat.turnTail");
+    const props = { ...tail.options.inject("session-demo"), turn: { turn: 26, status: "closed" }, seq: 1 };
+    cursor = 0; effects = [];
+    tail.component(props);
+    for (const fn of effects) fn();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    cursor = 0;
+    const tree = tail.component(props);
+    assert.equal(rpcCalls.length, 1);
+    assert.equal(rpcCalls[0].channel, "/dsh-skill-scout/turn-skills");
+    assert.deepEqual(rpcCalls[0].payload, { sessionId: "session-demo" });
+    assert.equal(tree.props["data-plugin"], "skill-scout");
+    const text = treeText(tree);
+    assert.match(text, /临时技能/);
+    assert.match(text, /markdown-converter/);
+    assert.match(text, /使用中/);
+  } finally {
+    delete globalThis.window;
   }
 });
 
