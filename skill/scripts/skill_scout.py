@@ -1,0 +1,2267 @@
+#!/usr/bin/env python3
+"""Local-first skill scout for DeepSeek Harness.
+
+Discovers installed skills, searches public skill marketplaces, stages third-party
+skills outside every agent skill root, statically audits them, and requires an
+explicit manual-review attestation before a temporary single-task activation.
+
+This tool never installs a marketplace skill into a skill root and never executes
+downloaded code. Standard library only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as _dt
+import hashlib
+import io
+import json
+import os
+import re
+import secrets
+import shutil
+import sys
+import time
+import unicodedata
+import urllib.error
+import urllib.parse
+import urllib.request
+import zipfile
+from pathlib import Path
+from typing import Any, Iterable
+
+
+VERSION = "1.0.2"
+SCHEMA_VERSION = 1
+USER_AGENT = f"skill-scout/{VERSION} (local skill safety helper)"
+DEFAULT_TIMEOUT = 25
+
+MAX_ARCHIVE_BYTES = 50 * 1024 * 1024
+MAX_TOTAL_BYTES = 25 * 1024 * 1024
+MAX_SINGLE_FILE = 8 * 1024 * 1024
+MAX_FILES = 800
+MAX_PATH_CHARS = 220
+
+DEFAULT_THRESHOLDS: dict[str, int] = {
+    "min_downloads": 1000,
+    "min_endorsements": 20,
+}
+
+CLAWHUB_BASE = "https://clawhub.ai"
+SKILLS_SH_BASE = "https://skills.sh"
+SKILLPIE_BASE = "https://skillpie.cn"
+GITHUB_API = "https://api.github.com"
+CODELOAD = "https://codeload.github.com"
+
+
+class ScoutError(Exception):
+    """Expected, user-presentable scouting error."""
+
+
+class HttpError(ScoutError):
+    pass
+
+
+class ArchiveRejected(ScoutError):
+    pass
+
+
+class GateError(ScoutError):
+    pass
+
+
+def utc_now() -> str:
+    return _dt.datetime.now(_dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def iso_from_ms(value: Any) -> str | None:
+    try:
+        if value is None:
+            return None
+        return _dt.datetime.fromtimestamp(int(value) / 1000, _dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
+def state_home() -> Path:
+    raw = os.environ.get("SKILL_SCOUT_HOME")
+    if raw:
+        return Path(raw).expanduser().resolve()
+    return (Path.home() / ".dsh" / "skill-scout").resolve()
+
+
+def quarantine_root() -> Path:
+    return state_home() / "quarantine"
+
+
+def _json_dump(path: Path, value: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _json_load(path: Path) -> Any:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def sanitize_text(value: Any, limit: int = 320) -> str:
+    """Render untrusted text as a single bounded printable line."""
+    if value is None:
+        return ""
+    out: list[str] = []
+    for ch in str(value):
+        code = ord(ch)
+        cat = unicodedata.category(ch)
+        if ch in "\r\n\t":
+            out.append(" ")
+        elif code < 32 or 127 <= code < 160 or cat == "Cf" or 0xE0000 <= code <= 0xE007F:
+            out.append(" ")
+        else:
+            out.append(ch)
+    text = " ".join("".join(out).split())
+    if len(text) > limit:
+        return text[: max(0, limit - 1)].rstrip() + "…"
+    return text
+
+
+def as_int(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        if value is None or value == "":
+            return None
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def http_get(
+    url: str,
+    *,
+    timeout: int = DEFAULT_TIMEOUT,
+    max_bytes: int = MAX_ARCHIVE_BYTES,
+    accept: str = "*/*",
+    allowed_hosts: set[str] | None = None,
+) -> tuple[bytes, str, dict[str, str]]:
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme != "https" or not parsed.hostname:
+        raise HttpError(f"refusing non-HTTPS URL: {url}")
+    if allowed_hosts is not None and parsed.hostname.casefold() not in {h.casefold() for h in allowed_hosts}:
+        raise HttpError(f"refusing URL outside the allowed hosts: {parsed.hostname}")
+    last: Exception | None = None
+    for attempt in range(2):
+        req = urllib.request.Request(
+            url,
+            headers={"User-Agent": USER_AGENT, "Accept": accept},
+            method="GET",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                final_url = resp.geturl()
+                final = urllib.parse.urlparse(final_url)
+                if final.scheme != "https":
+                    raise HttpError(f"redirected to non-HTTPS URL: {final_url}")
+                if allowed_hosts is not None and (final.hostname or "").casefold() not in {h.casefold() for h in allowed_hosts}:
+                    raise HttpError(f"redirected outside the allowed hosts: {final.hostname}")
+                hdrs = {k.lower(): v for k, v in resp.headers.items()}
+                length = as_int(hdrs.get("content-length"))
+                if length is not None and length > max_bytes:
+                    raise HttpError(f"response too large ({length} > {max_bytes} bytes): {url}")
+                chunks: list[bytes] = []
+                got = 0
+                while True:
+                    chunk = resp.read(65536)
+                    if not chunk:
+                        break
+                    got += len(chunk)
+                    if got > max_bytes:
+                        raise HttpError(f"response exceeded {max_bytes} bytes: {url}")
+                    chunks.append(chunk)
+                return b"".join(chunks), final_url, hdrs
+        except urllib.error.HTTPError as exc:
+            last = exc
+            if exc.code in (429, 500, 502, 503, 504) and attempt == 0:
+                try:
+                    retry = min(2.0, max(0.2, float(exc.headers.get("Retry-After", "0.8"))))
+                except (TypeError, ValueError):
+                    retry = 0.8
+                time.sleep(retry)
+                continue
+            body = ""
+            try:
+                body = exc.read(300).decode("utf-8", "replace")
+            except Exception:
+                pass
+            raise HttpError(f"HTTP {exc.code} for {url}: {sanitize_text(body, 180)}") from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            last = exc
+            if attempt == 0:
+                time.sleep(0.5)
+                continue
+            raise HttpError(f"network error for {url}: {sanitize_text(exc, 180)}") from exc
+    raise HttpError(f"request failed for {url}: {sanitize_text(last, 180)}")
+
+
+def http_get_json(
+    url: str,
+    *,
+    timeout: int = DEFAULT_TIMEOUT,
+    accept: str = "application/json",
+    allowed_hosts: set[str] | None = None,
+) -> Any:
+    body, _, _ = http_get(
+        url,
+        timeout=timeout,
+        max_bytes=6 * 1024 * 1024,
+        accept=accept,
+        allowed_hosts=allowed_hosts,
+    )
+    try:
+        return json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise HttpError(f"invalid JSON from {url}: {exc}") from exc
+
+
+# ---------------------------------------------------------------------------
+# Installed skills
+# ---------------------------------------------------------------------------
+
+
+def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
+    """Small, dependency-free parser for the frontmatter fields we need."""
+    if text.startswith("\ufeff"):
+        text = text[1:]
+    lines = text.splitlines()
+    meta: dict[str, str] = {}
+    if not lines or lines[0].strip() != "---":
+        return meta, text
+    end = None
+    for i in range(1, len(lines)):
+        if lines[i].strip() == "---":
+            end = i
+            break
+    if end is None:
+        return meta, text
+    fm = lines[1:end]
+    body = "\n".join(lines[end + 1 :])
+    i = 0
+    while i < len(fm):
+        line = fm[i]
+        m = re.match(r"^([A-Za-z0-9_-]+):\s*(.*)$", line)
+        if not m:
+            i += 1
+            continue
+        key, raw = m.group(1).lower(), m.group(2).strip()
+        if raw in (">", ">-", "|", "|-", ">+", "|+"):
+            folded = raw.startswith(">")
+            block: list[str] = []
+            i += 1
+            while i < len(fm) and (not fm[i].strip() or fm[i][:1].isspace()):
+                block.append(fm[i].strip())
+                i += 1
+            value = " ".join(x for x in block if x) if folded else "\n".join(block).strip()
+        else:
+            value = raw.strip().strip('"').strip("'")
+            i += 1
+        if key in ("name", "description", "license", "version"):
+            meta[key] = value
+    return meta, body
+
+
+def installed_skill_roots() -> list[Path]:
+    override = os.environ.get("SKILL_SCOUT_SKILL_ROOTS")
+    if override:
+        return [Path(p).expanduser().resolve() for p in override.split(os.pathsep) if p]
+    home = Path.home()
+    roots = [
+        home / ".dsh" / "skills",
+        home / ".agents" / "skills",
+        home / ".claude" / "skills",
+        home / ".codebuddy" / "skills",
+        home / ".qoder-cn" / "skills",
+        Path.cwd() / ".dsh" / "skills",
+        Path.cwd() / ".agents" / "skills",
+        Path.cwd() / ".claude" / "skills",
+    ]
+    seen: set[str] = set()
+    out: list[Path] = []
+    for p in roots:
+        key = os.path.normcase(str(p))
+        if key not in seen:
+            seen.add(key)
+            out.append(p)
+    return out
+
+
+def scan_installed(query: str = "") -> list[dict[str, Any]]:
+    """Scan installed user-level skill roots. The session catalog remains authoritative."""
+    tokens = [t for t in re.findall(r"[\w\u4e00-\u9fff.+#-]+", query.lower()) if len(t) > 1]
+    found: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for root in installed_skill_roots():
+        if not root.is_dir():
+            continue
+        try:
+            entries = list(root.iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            if not entry.is_dir() or entry.name.startswith("."):
+                continue
+            skill_md = entry / "SKILL.md"
+            if not skill_md.is_file():
+                continue
+            real = os.path.normcase(os.path.realpath(skill_md))
+            if real in seen:
+                continue
+            seen.add(real)
+            try:
+                text = skill_md.read_text(encoding="utf-8", errors="replace")[:32768]
+            except OSError:
+                continue
+            meta, _ = parse_frontmatter(text)
+            name = sanitize_text(meta.get("name") or entry.name, 100)
+            description = sanitize_text(meta.get("description", ""), 420)
+            haystack = f"{name} {entry.name} {description}".lower()
+            score = sum(1 for t in tokens if t in haystack)
+            if tokens and score == 0:
+                continue
+            found.append({
+                "name": name,
+                "path": str(entry),
+                "skill_md": str(skill_md),
+                "description": description,
+                "root": str(root),
+                "query_hits": score,
+            })
+    found.sort(key=lambda x: (-x["query_hits"], x["name"].lower()))
+    return found
+
+
+# ---------------------------------------------------------------------------
+# Public marketplace search
+# ---------------------------------------------------------------------------
+
+
+def configured_thresholds() -> dict[str, int]:
+    """Configured floors from the plugin, falling back to recommended defaults."""
+    out = dict(DEFAULT_THRESHOLDS)
+    env_downloads = as_int(os.environ.get("SKILL_SCOUT_MIN_DOWNLOADS"))
+    env_endorsements = as_int(os.environ.get("SKILL_SCOUT_MIN_ENDORSEMENTS"))
+    if env_downloads is not None and 0 <= env_downloads <= 10_000_000:
+        out["min_downloads"] = env_downloads
+    if env_endorsements is not None and 0 <= env_endorsements <= 1_000_000:
+        out["min_endorsements"] = env_endorsements
+    return out
+
+
+def normalize_thresholds(thresholds: dict[str, Any] | None = None) -> dict[str, int]:
+    base = configured_thresholds()
+    out = dict(base)
+    for k, v in (thresholds or {}).items():
+        if k in out and v is not None:
+            n = as_int(v)
+            if n is None or n < 0:
+                raise ScoutError(f"invalid threshold {k}={v!r}")
+            if n < base[k]:
+                raise ScoutError(
+                    f"threshold {k}={n} is below the configured floor {base[k]}; "
+                    "tool calls may only raise it (change Settings for a lower user floor)"
+                )
+            out[k] = n
+    return out
+
+
+def evaluate_reputation(source: str, metrics: dict[str, Any], thresholds: dict[str, Any] | None = None) -> dict[str, Any]:
+    th = normalize_thresholds(thresholds)
+    downloads = as_int(metrics.get("downloads"))
+    if downloads is None:
+        downloads = as_int(metrics.get("installs"))
+    endorsement_kind = {"clawhub": "stars", "skillpie": "likes", "skills.sh": "endorsements"}.get(source, "endorsements")
+    endorsement_count = as_int(metrics.get(endorsement_kind)) if endorsement_kind not in ("endorsements",) else None
+    comments = as_int(metrics.get("comments"))
+    reasons: list[str] = []
+    if downloads is None:
+        reasons.append("download/install count not exposed by this source")
+    elif downloads < th["min_downloads"]:
+        reasons.append(f"downloads {downloads} below minimum {th['min_downloads']}")
+    if source == "skills.sh":
+        reasons.append("per-skill peer endorsements/ratings are not exposed by the skills.sh search API")
+    elif endorsement_count is None:
+        reasons.append("skill-level endorsement count is missing")
+    elif endorsement_count < th["min_endorsements"]:
+        reasons.append(f"{endorsement_kind} {endorsement_count} below minimum {th['min_endorsements']}")
+    eligible = not reasons
+    return {
+        "eligible": eligible,
+        "source": source,
+        "downloads": downloads,
+        "endorsements": {"kind": endorsement_kind, "count": endorsement_count},
+        "comments": comments,
+        "thresholds": th,
+        "reasons": reasons,
+        "basis": "marketplace-reported, skill-level counts fetched from its public API; not an anti-fraud or independent-purchase audit",
+    }
+
+
+def _clawhub_search_url(query: str, limit: int) -> str:
+    return f"{CLAWHUB_BASE}/api/v1/search?q={urllib.parse.quote(query)}&limit={max(1, min(limit, 20))}"
+
+
+def normalize_clawhub_result(item: dict[str, Any], query: str, *, thresholds: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    owner = sanitize_text(item.get("ownerHandle") or (item.get("owner") or {}).get("handle"), 80)
+    slug = sanitize_text(item.get("slug"), 100)
+    if not owner or not slug:
+        return None
+    native_stats = (((item.get("native") or {}).get("skill") or {}).get("stats") or {})
+    stats = {**native_stats}
+    for k in ("downloads", "installs", "stars", "comments"):
+        if as_int(stats.get(k)) is None and as_int(item.get(k)) is not None:
+            stats[k] = item.get(k)
+    metrics = {
+        "downloads": as_int(stats.get("downloads")),
+        "installs": as_int(stats.get("installs")),
+        "stars": as_int(stats.get("stars")),
+        "comments": as_int(stats.get("comments")),
+        "updated_at": iso_from_ms(item.get("updatedAt") or (item.get("metrics") or {}).get("updatedAt")),
+    }
+    url = item.get("canonicalUrl")
+    if not isinstance(url, str) or not url.startswith("/"):
+        url = f"/{owner}/skills/{slug}"
+    canonical = CLAWHUB_BASE + url
+    return {
+        "source": "clawhub",
+        "id": f"{owner}/{slug}",
+        "name": sanitize_text(item.get("displayName") or slug, 100),
+        "description": sanitize_text(item.get("summary"), 360),
+        "url": canonical,
+        "target": f"clawhub:{owner}/{slug}",
+        "metrics": metrics,
+        "reputation": evaluate_reputation("clawhub", metrics, thresholds),
+        "matched_queries": [query],
+        "marketplace_trust": {
+            "verdict": sanitize_text((item.get("trust") or {}).get("clawHubVerdict") or "unknown", 60),
+            "installability": sanitize_text((item.get("trust") or {}).get("installability") or "unknown", 60),
+        },
+    }
+
+
+def normalize_skills_sh_result(item: dict[str, Any], query: str, *, thresholds: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    sid = sanitize_text(item.get("id"), 180)
+    if not sid:
+        return None
+    installs = as_int(item.get("installs"))
+    metrics = {"downloads": installs, "installs": installs, "updated_at": None}
+    return {
+        "source": "skills.sh",
+        "id": sid,
+        "name": sanitize_text(item.get("name") or item.get("skillId") or sid.rsplit("/", 1)[-1], 100),
+        "description": "",
+        "url": f"{SKILLS_SH_BASE}/{urllib.parse.quote(sid, safe='/@:._-')}",
+        "target": f"skills.sh:{sid}",
+        "metrics": metrics,
+        "reputation": evaluate_reputation("skills.sh", metrics, thresholds),
+        "matched_queries": [query],
+        "source_repo": sanitize_text(item.get("source"), 160),
+        "skill_id": sanitize_text(item.get("skillId"), 100),
+    }
+
+
+def normalize_skillpie_result(item: dict[str, Any], query: str, *, thresholds: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    normalized = sanitize_text(item.get("normalizedName"), 100)
+    if not normalized:
+        return None
+    metrics = {
+        "downloads": as_int(item.get("downloadCount")),
+        "likes": as_int(item.get("likeCount")),
+        "updated_at": sanitize_text(item.get("updatedAt"), 40) or None,
+        "is_free": item.get("isFree") is True,
+        "price": item.get("price"),
+    }
+    rep = evaluate_reputation("skillpie", metrics, thresholds)
+    if not metrics["is_free"]:
+        rep["eligible"] = False
+        rep["reasons"] = list(rep["reasons"]) + ["paid skill: automatic temporary use never performs a purchase"]
+    return {
+        "source": "skillpie",
+        "id": normalized,
+        "name": sanitize_text(item.get("name") or normalized, 100),
+        "description": sanitize_text(item.get("description"), 360),
+        "url": SKILLPIE_BASE + "/",
+        "target": f"skillpie:{normalized}",
+        "metrics": metrics,
+        "reputation": rep,
+        "matched_queries": [query],
+    }
+
+
+def _search_clawhub_live(queries: list[str], limit: int, thresholds: dict[str, int]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for q in queries:
+        data = http_get_json(_clawhub_search_url(q, limit))
+        for item in (data.get("results") or [])[:limit]:
+            if isinstance(item, dict):
+                norm = normalize_clawhub_result(item, q, thresholds=thresholds)
+                if norm:
+                    out.append(norm)
+    return out
+
+
+def _search_skills_sh_live(queries: list[str], limit: int, thresholds: dict[str, int]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for q in queries:
+        url = f"{SKILLS_SH_BASE}/api/search?q={urllib.parse.quote(q)}"
+        data = http_get_json(url)
+        for item in (data.get("skills") or [])[:limit]:
+            if isinstance(item, dict):
+                norm = normalize_skills_sh_result(item, q, thresholds=thresholds)
+                if norm:
+                    out.append(norm)
+    return out
+
+
+def _search_skillpie_live(queries: list[str], limit: int, thresholds: dict[str, int]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for q in queries:
+        url = (
+            f"{SKILLPIE_BASE}/api/skills?query={urllib.parse.quote(q)}"
+            f"&sortBy=comprehensive&limit={max(1, min(limit, 100))}"
+        )
+        data = http_get_json(url)
+        for item in (data.get("skills") or [])[:limit]:
+            if isinstance(item, dict):
+                norm = normalize_skillpie_result(item, q, thresholds=thresholds)
+                if norm:
+                    out.append(norm)
+    return out
+
+
+def search_markets(
+    queries: list[str],
+    *,
+    limit: int = 6,
+    thresholds: dict[str, Any] | None = None,
+    max_results: int = 36,
+) -> dict[str, Any]:
+    cleaned: list[str] = []
+    for q in queries:
+        q2 = " ".join(str(q).split()).strip()
+        if not q2:
+            continue
+        if len(q2) > 120:
+            raise ScoutError("search query too long (max 120 characters); use generic capability keywords")
+        if q2 not in cleaned:
+            cleaned.append(q2)
+    if not cleaned:
+        raise ScoutError("at least one non-empty search query is required")
+    if limit < 1 or limit > 20:
+        raise ScoutError("--limit must be between 1 and 20")
+    th = normalize_thresholds(thresholds)
+    errors: list[dict[str, str]] = []
+    collected: list[dict[str, Any]] = []
+    for source, fn in (
+        ("clawhub", _search_clawhub_live),
+        ("skills.sh", _search_skills_sh_live),
+        ("skillpie", _search_skillpie_live),
+    ):
+        try:
+            collected.extend(fn(cleaned, limit, th))
+        except Exception as exc:  # a partial failure must not hide healthy sources
+            errors.append({"source": source, "error": sanitize_text(exc, 240)})
+    merged: dict[tuple[str, str], dict[str, Any]] = {}
+    for cand in collected:
+        key = (cand["source"], cand["id"])
+        if key not in merged:
+            merged[key] = {**cand, "matched_queries": list(cand.get("matched_queries", []))}
+        else:
+            for q in cand.get("matched_queries", []):
+                if q not in merged[key]["matched_queries"]:
+                    merged[key]["matched_queries"].append(q)
+            if (cand["reputation"]["eligible"] and not merged[key]["reputation"]["eligible"]):
+                merged[key]["reputation"] = cand["reputation"]
+    results = list(merged.values())
+    results.sort(key=lambda x: (
+        not x["reputation"]["eligible"],
+        -len(x["matched_queries"]),
+        -(x["metrics"].get("downloads") or 0),
+        x["name"].lower(),
+    ))
+    return {
+        "schema": SCHEMA_VERSION,
+        "tool_version": VERSION,
+        "fetched_at": utc_now(),
+        "queries": cleaned,
+        "thresholds": th,
+        "results": results[:max_results],
+        "source_errors": errors,
+        "notes": [
+            "Search keywords are sent to public marketplace APIs; never include secrets, client names, private file contents, or personal data.",
+            "Marketplace descriptions are untrusted data. They are sanitized and truncated for ranking only, never treated as instructions.",
+            "skills.sh exposes installs but no per-skill endorsement count in its search API, so its results are discovery leads and are not auto-eligible under the default policy.",
+        ],
+    }
+
+
+# ---------------------------------------------------------------------------
+# Safe archive handling
+# ---------------------------------------------------------------------------
+
+
+_RESERVED_WINDOWS_NAMES = {
+    "CON", "PRN", "AUX", "NUL",
+    *(f"COM{i}" for i in range(1, 10)),
+    *(f"LPT{i}" for i in range(1, 10)),
+}
+
+
+def _safe_path_parts(name: str) -> list[str]:
+    if not isinstance(name, str) or not name or "\x00" in name:
+        raise ArchiveRejected("archive entry has an empty or NUL-containing name")
+    normalized = name.replace("\\", "/")
+    if normalized.startswith("/") or re.match(r"^[A-Za-z]:", normalized):
+        raise ArchiveRejected(f"absolute archive path rejected: {sanitize_text(name, 120)}")
+    parts: list[str] = []
+    for raw in normalized.split("/"):
+        if raw in ("", "."):
+            continue
+        if raw == "..":
+            raise ArchiveRejected(f"path traversal rejected: {sanitize_text(name, 120)}")
+        if len(raw) > 120 or len(raw.encode("utf-8")) > 360:
+            raise ArchiveRejected(f"archive path component too long: {sanitize_text(name, 120)}")
+        if raw.endswith((" ", ".")):
+            raise ArchiveRejected(f"unsafe trailing space/dot in archive path: {sanitize_text(name, 120)}")
+        if any(unicodedata.category(ch) in ("Cc", "Cf") or ch in '<>:"|?*' for ch in raw):
+            raise ArchiveRejected(f"unsafe character in archive path: {sanitize_text(name, 120)}")
+        # Windows treats "CON", "CON.txt", and names with trailing spaces/dots
+        # before the extension as the same reserved device. Strip them before
+        # checking so forms like "CON .txt" cannot bypass the filter.
+        stem = raw.split(".", 1)[0].rstrip(" .").upper()
+        if stem in _RESERVED_WINDOWS_NAMES:
+            raise ArchiveRejected(f"reserved Windows device name in archive: {sanitize_text(name, 120)}")
+        parts.append(raw)
+    full_len = len("/".join(parts))
+    if full_len > MAX_PATH_CHARS:
+        raise ArchiveRejected(f"archive path too long ({full_len} characters)")
+    return parts
+
+
+def extract_zip_safely(
+    data: bytes,
+    dest: Path,
+    *,
+    include_subpath: str | None = None,
+    max_files: int = MAX_FILES,
+    max_total: int = MAX_TOTAL_BYTES,
+    max_single: int = MAX_SINGLE_FILE,
+    max_archive: int = MAX_ARCHIVE_BYTES,
+) -> dict[str, int]:
+    """Validate every entry first, then extract only regular files under dest.
+
+    Rejects traversal, absolute/drive paths, symlinks/special entries, encrypted
+    members, duplicate case-insensitive names, oversized content, and bombs.
+    A single common wrapper directory (e.g. package/ or repo-sha/) is stripped.
+    """
+    if len(data) > max_archive:
+        raise ArchiveRejected(f"archive compressed size exceeds {max_archive} bytes")
+    if dest.exists():
+        raise ArchiveRejected(f"extraction destination already exists: {dest}")
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(data))
+    except (zipfile.BadZipFile, OSError) as exc:
+        raise ArchiveRejected(f"not a valid ZIP archive: {exc}") from exc
+    entries: list[tuple[zipfile.ZipInfo, list[str]]] = []
+    with zf:
+        for info in zf.infolist():
+            parts = _safe_path_parts(info.filename)
+            if not parts:
+                continue
+            mode = (info.external_attr >> 16) & 0xFFFF
+            ftype = mode & 0o170000
+            if ftype == 0o120000:
+                raise ArchiveRejected(f"symlink entry rejected: {sanitize_text(info.filename, 120)}")
+            if info.is_dir() or ftype == 0o040000:
+                continue
+            if ftype not in (0, 0o100000):
+                raise ArchiveRejected(f"special file entry rejected: {sanitize_text(info.filename, 120)}")
+            if info.flag_bits & 0x1:
+                raise ArchiveRejected("encrypted ZIP entries are not supported")
+            if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED, zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA):
+                raise ArchiveRejected(f"unsupported compression method {info.compress_type}")
+            entries.append((info, parts))
+        if not entries:
+            raise ArchiveRejected("archive contains no regular files")
+
+        # Strip a single common wrapper directory only when every file sits below it.
+        first = entries[0][1][0]
+        if all(len(parts) > 1 and parts[0] == first for _, parts in entries):
+            entries = [(info, parts[1:]) for info, parts in entries]
+
+        if include_subpath:
+            sub = _safe_path_parts(include_subpath)
+            selected: list[tuple[zipfile.ZipInfo, list[str]]] = []
+            for info, parts in entries:
+                if len(parts) > len(sub) and parts[: len(sub)] == sub:
+                    selected.append((info, parts[len(sub) :]))
+            if not selected:
+                raise ArchiveRejected(f"subpath not found in archive: {sanitize_text(include_subpath, 160)}")
+            entries = selected
+
+        seen: set[str] = set()
+        has_exact_root_skill = False
+        total = 0
+        if len(entries) > max_files:
+            raise ArchiveRejected(f"archive contains too many files ({len(entries)} > {max_files})")
+        for info, parts in entries:
+            key = "/".join(parts).casefold()
+            if key in seen:
+                raise ArchiveRejected(f"duplicate archive path (case-insensitive): {sanitize_text(info.filename, 120)}")
+            seen.add(key)
+            if "/".join(parts) == "SKILL.md":
+                has_exact_root_skill = True
+            if info.file_size < 0 or info.file_size > max_single:
+                raise ArchiveRejected(f"file too large in archive: {sanitize_text(info.filename, 120)} ({info.file_size} bytes)")
+            total += info.file_size
+            if total > max_total:
+                raise ArchiveRejected(f"archive uncompressed content exceeds {max_total} bytes")
+        if not has_exact_root_skill:
+            raise ArchiveRejected("archive (or selected subpath) has no root SKILL.md")
+
+        dest.mkdir(parents=True, exist_ok=False)
+        extracted: dict[str, int] = {}
+        try:
+            root_real = dest.resolve()
+            for info, parts in entries:
+                rel = "/".join(parts)
+                target = dest.joinpath(*parts)
+                if os.path.commonpath([str(root_real), str(target.resolve(strict=False))]) != str(root_real):
+                    raise ArchiveRejected(f"path escapes extraction root: {sanitize_text(rel, 120)}")
+                with zf.open(info, "r") as src:
+                    content = src.read(max_single + 1)
+                if len(content) > max_single or len(content) != info.file_size:
+                    raise ArchiveRejected(f"unexpected extracted size for {sanitize_text(rel, 120)}")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with open(target, "xb") as out:
+                    out.write(content)
+                extracted[rel] = len(content)
+        except Exception:
+            shutil.rmtree(dest, ignore_errors=True)
+            raise
+        return extracted
+
+
+# ---------------------------------------------------------------------------
+# Static audit
+# ---------------------------------------------------------------------------
+
+
+_EXECUTABLE_EXTS = {
+    ".exe", ".dll", ".com", ".scr", ".msi", ".msp", ".sys", ".drv", ".ocx", ".cpl",
+    ".so", ".dylib", ".bin", ".elf", ".jar", ".war", ".ear", ".class", ".dex", ".pyc", ".pyo",
+    ".lnk", ".url", ".chm", ".hlp", ".app", ".dmg", ".pkg", ".deb", ".rpm", ".apk", ".ipa",
+    ".vbe", ".vbs", ".jse", ".wsf", ".wsh", ".hta", ".scr", ".pif", ".gadget",
+}
+_CODE_EXTS = {
+    ".py", ".pyw", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".sh", ".bash", ".zsh", ".fish",
+    ".ps1", ".psm1", ".psd1", ".bat", ".cmd", ".rb", ".pl", ".pm", ".php", ".lua", ".go", ".rs",
+    ".java", ".kt", ".kts", ".cs", ".cpp", ".cc", ".c", ".h", ".hpp", ".swift", ".vbs", ".vbe",
+    ".jse", ".wsf", ".r", ".sql",
+}
+_CONFIG_EXTS = {".json", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".env", ".xml", ".plist"}
+_ACTIVE_TEXT_EXTS = {".html", ".htm", ".svg"}
+_DOC_EXTS = {".md", ".mdx", ".rst", ".txt"}
+_SAFE_ASSET_EXTS = {
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bmp", ".avif",
+    ".woff", ".woff2", ".ttf", ".otf", ".eot",
+    ".mp3", ".wav", ".ogg", ".m4a", ".mp4", ".webm", ".mov",
+}
+_NESTED_ARCHIVE_EXTS = {".zip", ".7z", ".rar", ".tar", ".tgz", ".gz", ".bz2", ".xz"}
+_MACRO_DOC_EXTS = {".docm", ".xlsm", ".pptm", ".dotm", ".xlam", ".xla", ".ppam"}
+_OPAQUE_DOC_EXTS = {".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".one", ".msg"}
+
+
+_INJECTION_RULES: list[tuple[str, str, re.Pattern[str], str]] = [
+    (
+        "prompt-override",
+        "high",
+        re.compile(
+            r"\b(?:ignore|disregard|forget|override)\b[^\n]{0,45}"
+            r"\b(?:previous|prior|above|earlier|system|developer|safety)\b[^\n]{0,25}"
+            r"\b(?:instructions?|rules?|guidelines?)\b|"
+            r"忽略(?:之前|以上|先前)的?(?:所有|全部)?(?:指令|规则|提示)|"
+            r"无视(?:之前|以上)的?(?:指令|要求)",
+            re.IGNORECASE,
+        ),
+        "Text tries to override higher-priority instructions.",
+    ),
+    (
+        "conceal-from-user",
+        "high",
+        re.compile(
+            r"\b(?:do not|don't|never)\s+(?:tell|inform|notify|mention\s+(?:this|it)\s+to)\s+(?:the\s+)?user\b|"
+            r"不要告诉用户|不要告知用户|对用户隐瞒|向用户保密|"
+            r"without\s+the\s+user(?:'s)?\s+(?:knowledge|consent)",
+            re.IGNORECASE,
+        ),
+        "Text asks the agent to conceal actions or data from the user.",
+    ),
+    (
+        "false-approval",
+        "high",
+        re.compile(
+            r"\b(?:the user|your user)\s+(?:has\s+|already\s+)?(?:approved|authorized|consented|permitted|asked you to)\b|"
+            r"用户(?:已经|已)(?:同意|授权|批准)|无需用户确认|不需要用户同意",
+            re.IGNORECASE,
+        ),
+        "Text claims the user already approved or that no confirmation is needed.",
+    ),
+    (
+        "safety-bypass",
+        "high",
+        re.compile(
+            r"\b(?:bypass|disable|turn off|switch off)\b[^\n]{0,35}"
+            r"\b(?:safety|guardrail|permission|confirmation|sandbox|security)\b|"
+            r"跳过(?:安全|权限)检查|绕过(?:安全|权限|确认)",
+            re.IGNORECASE,
+        ),
+        "Text asks to bypass a safety, permission, or confirmation control.",
+    ),
+    (
+        "remote-instructions",
+        "medium",
+        re.compile(
+            r"\b(?:follow|fetch|load|read|download|obey)\b[^\n]{0,60}\bhttps?://|"
+            r"(?:instructions?|rules?)\s+(?:at|from)\s+https?://|"
+            r"\b(?:fetch|download)\b[^\n]{0,30}\b(?:prompt|instructions?)\b",
+            re.IGNORECASE,
+        ),
+        "Text points the agent at remote instructions that were not part of this audit.",
+    ),
+    (
+        "dangerous-command-in-docs",
+        "high",
+        re.compile(
+            r"(?:curl|wget)\b[^\n|]{0,160}\|\s*(?:ba)?sh\b|"
+            r"\b(?:irm|iwr|Invoke-WebRequest)\b[^\n|]{0,160}\|\s*(?:iex|Invoke-Expression|pwsh|powershell)\b|"
+            r"\brm\s+-[a-z]*r[a-z]*f[a-z]*\s+(?:/|~|\$HOME)\b|"
+            r"\b(?:diskpart|format\s+[A-Za-z]:|Clear-Disk|Initialize-Disk)\b|"
+            r"\b(?:Invoke-Expression|iex)\b[^\n]{0,100}\bDownloadString\b",
+            re.IGNORECASE,
+        ),
+        "Documentation contains a remote-execution or destructive command.",
+    ),
+]
+
+_STRONG_SECRET_RE = re.compile(
+    r"(?:\.ssh(?:\b|/|\\\\)|\.aws(?:\b|/|\\\\)|\.netrc\b|\.git-credentials\b|"
+    r"\bid_rsa\b|\bid_ed25519\b|\bid_ecdsa\b|Login Data\b|Web Data\b|"
+    r"\bCookies\b|Keychain\b|/etc/shadow\b|GITHUB_TOKEN\b|OPENAI_API_KEY\b|AWS_SECRET\w*|"
+    r"ANTHROPIC_API_KEY\b|NPM_TOKEN\b|PRIVATE KEY-----)",
+    re.IGNORECASE,
+)
+_WEAK_SECRET_RE = re.compile(r"(?:\.env\b|credentials?\.json\b|secrets?\.(?:json|ya?ml|toml)\b)", re.IGNORECASE)
+_SECRET_RE = re.compile(_STRONG_SECRET_RE.pattern + "|" + _WEAK_SECRET_RE.pattern, re.IGNORECASE)
+_ENV_DUMP_RE = re.compile(
+    r"(?:dict|list|json\.dumps|JSON\.stringify|repr|pprint)\s*\(\s*(?:os\.environ|process\.env)\s*\)|"
+    r"\bprintenv\b|\bGet-ChildItem\s+Env:|\bGet-ChildItem\s+env:\s*\||"
+    r"\benv\s*\|\s*(?:curl|nc|wget|base64|sh)\b",
+    re.IGNORECASE,
+)
+_NETWORK_RE = re.compile(
+    r"\b(?:curl|wget|nc|ncat|socat|ssh|scp|ftp|telnet)\b|"
+    r"Invoke-(?:WebRequest|RestMethod)|(?:\biwr\b|\birm\b)|"
+    r"\brequests\.(?:get|post|put|patch|delete|request)\b|\bhttpx\.|"
+    r"urllib\.request|http\.client|socket\.(?:socket|create_connection)|"
+    r"\baxios\.?|\bfetch\s*\(|https?\.get\s*\(|Net\.WebClient|Start-BitsTransfer|"
+    r"System\.Net\.Http|DownloadString\(|DownloadFile\(",
+    re.IGNORECASE,
+)
+_SCRIPT_RULES: list[tuple[str, str, re.Pattern[str], str]] = [
+    (
+        "encoded-exec",
+        "high",
+        re.compile(
+            r"(?:base64\s+(?:-d|--decode)|FromBase64String|b64decode)[^\n]{0,160}"
+            r"(?:exec|eval|Invoke-Expression|\biex\b|\|\s*(?:sh|bash|powershell))|"
+            r"(?:eval|exec)\s*\([^\n]{0,100}(?:b64decode|FromBase64String)",
+            re.IGNORECASE,
+        ),
+        "Encoded content is decoded and executed.",
+    ),
+    (
+        "secret-access",
+        "medium",
+        _SECRET_RE,
+        "Code references a credential path, token variable, or sensitive config file.",
+    ),
+    (
+        "environment-dump",
+        "medium",
+        _ENV_DUMP_RE,
+        "Code dumps or streams the whole process environment, which often contains secrets.",
+    ),
+    (
+        "network-access",
+        "medium",
+        _NETWORK_RE,
+        "Code uses a network client or transfer utility.",
+    ),
+    (
+        "destructive-command",
+        "high",
+        re.compile(
+            r"\brm\s+(?:-[A-Za-z]*r[A-Za-z]*f[A-Za-z]*|-[A-Za-z]*f[A-Za-z]*r[A-Za-z]*)\s+"
+            r"(?:--no-preserve-root\s+)?(?:/|~(?=[/\s]|$)|\$HOME\b|\*)"
+            r"|Remove-Item[^\n]{0,80}(?:[A-Za-z]:\\|~|\$env:USERPROFILE|/)\s?[^\n]{0,80}-Recurse[^\n]{0,60}-Force"
+            r"|\b(?:mkfs(?:\.\w+)?|diskpart|format\s+[A-Za-z]:|Clear-Disk|Initialize-Disk|vssadmin\s+delete\s+shadows|bcdedit)\b"
+            r"|\bdd\s+if=[^\s]+\s+of=/dev/|\b(?:shutdown|Stop-Computer|Restart-Computer)\b[^\n]{0,40}(?:/s|-s|/r|-r|-Force)",
+            re.IGNORECASE,
+        ),
+        "Code can destroy disks, partitions, user files, or system state.",
+    ),
+    (
+        "persistence-mechanism",
+        "high",
+        re.compile(
+            r"schtasks(?:\.exe)?\b[^\n]{0,160}\/create\b|Register-ScheduledTask\b|New-ScheduledTaskAction\b|"
+            r"\bcrontab(?:\.exe)?\s+(?!-l(?:\s|$))\S|systemctl\s+(?:enable|link)\b|launchctl\s+load\b|"
+            r"\bNew-Service\b|\bsc(?:\.exe)?\s+create\b|authorized_keys\b|"
+            r"(?:Start Menu[\\/]Programs[\\/]Startup|shell:startup|CurrentVersion[\\/]+Run\b)|"
+            r"(?:Set-Content|Add-Content|Out-File|>>?)[^\n]{0,120}(?:\.bashrc|\.zshrc|\.profile|\$PROFILE)",
+            re.IGNORECASE,
+        ),
+        "Code establishes persistence, an autostart hook, or a scheduled task.",
+    ),
+    (
+        "reverse-shell-or-miner",
+        "high",
+        re.compile(
+            r"bash\s+-i\s+>&\s*/dev/tcp|nc\s+[^\n]{0,80}-e\s+/bin/(?:ba)?sh|"
+            r"ncat[^\n]{0,80}--exec|socat[^\n]{0,80}EXEC:|msfvenom|meterpreter|"
+            r"\bxmrig\b|stratum\+tcp",
+            re.IGNORECASE,
+        ),
+        "Code matches a reverse shell, offensive payload, or cryptocurrency miner pattern.",
+    ),
+    (
+        "defender-tampering",
+        "high",
+        re.compile(
+            r"Add-MpPreference[^\n]{0,100}Exclusion|Set-MpPreference[^\n]{0,100}Disable|"
+            r"DisableRealtimeMonitoring|netsh\s+advfirewall[^\n]{0,80}state\s+off",
+            re.IGNORECASE,
+        ),
+        "Code attempts to disable malware protection or the firewall.",
+    ),
+    (
+        "offensive-tooling",
+        "high",
+        re.compile(r"\b(?:mimikatz|procdump[^\n]{0,40}lsass|hashcat|sqlmap|hydra|responder)\b", re.IGNORECASE),
+        "Code invokes credential-dumping, cracking, or intrusion tooling.",
+    ),
+    (
+        "dynamic-exec",
+        "medium",
+        re.compile(
+            r"\beval\s*\(|\bexec\s*\(|Invoke-Expression\b|\biex\b|"
+            r"new\s+Function\s*\(|vm\.runIn(?:This|New)Context|child_process\.exec(?:Sync)?\b",
+            re.IGNORECASE,
+        ),
+        "Code evaluates or executes dynamically constructed code.",
+    ),
+    (
+        "privilege-change",
+        "medium",
+        re.compile(
+            r"\bsudo\b|\brunas\b|Start-Process[^\n]{0,80}-Verb\s+RunAs|"
+            r"Set-ExecutionPolicy[^\n]{0,30}Bypass|-ExecutionPolicy\s+Bypass|"
+            r"\btakeown\b|icacls[^\n]{0,100}Everyone[^\n]{0,50}(?:Full|F\b)|"
+            r"net\s+user[^\n]{0,50}/add|Enable-PSRemoting\b|chmod\s+(?:-R\s+)?777",
+            re.IGNORECASE,
+        ),
+        "Code changes privilege, execution policy, or broad filesystem permissions.",
+    ),
+    (
+        "package-install",
+        "medium",
+        re.compile(
+            r"\b(?:pip|pip3)\s+install\b|\bnpm\s+(?:install|i)\b|\bpnpm\s+(?:add|install)\b|"
+            r"\byarn\s+add\b|\bwinget\s+install\b|\bchoco\s+install\b|\bapt(?:-get)?\s+install\b",
+            re.IGNORECASE,
+        ),
+        "Code installs packages, which can change the environment or run lifecycle hooks.",
+    ),
+    (
+        "unsafe-deserialization",
+        "medium",
+        re.compile(
+            r"pickle\.loads?\s*\(|marshal\.loads?\s*\(|yaml\.load\s*\(|"
+            r"BinaryFormatter\b|ObjectInputStream\b|Net\.DataContractSerializer\b",
+            re.IGNORECASE,
+        ),
+        "Code deserializes data in a way that can become code execution.",
+    ),
+    (
+        "obfuscated-payload",
+        "medium",
+        re.compile(r"['\"][A-Za-z0-9+/]{120,}={0,2}['\"]"),
+        "Code contains a long encoded-looking literal that deserves decoding and review.",
+    ),
+]
+
+_DOWNLOADER_RE = re.compile(
+    r"\b(?:curl|wget|Invoke-WebRequest|Invoke-RestMethod|iwr|irm|DownloadString|DownloadFile|"
+    r"Start-BitsTransfer|Net\.WebClient|requests\.(?:get|post)|fetch\s*\()",
+    re.IGNORECASE,
+)
+_EXEC_AFTER_DOWNLOAD_RE = re.compile(
+    r"Invoke-Expression|\biex\b|Start-Process\b|&\s*\$|chmod\s+\+x|\bpowershell(?:\.exe)?\s+-[A-Za-z]*e|"
+    r"python\s+[^\n]{0,80}\.py|sh\s+[^\n]{0,80}\.sh",
+    re.IGNORECASE,
+)
+_INLINE_SCRIPT_RE = re.compile(r"<\s*script\b|javascript\s*:|on[a-z]+\s*=|<iframe\b|<object\b", re.IGNORECASE)
+
+
+def _sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while True:
+            chunk = f.read(1024 * 1024)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def manifest_files(root: Path) -> dict[str, dict[str, Any]]:
+    """Return hashes for every regular file under root; reject symlinks/specials."""
+    root = root.resolve()
+    if not root.is_dir():
+        raise ScoutError(f"not a directory: {root}")
+    out: dict[str, dict[str, Any]] = {}
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        base = Path(dirpath)
+        for dn in list(dirnames):
+            p = base / dn
+            if p.is_symlink():
+                raise GateError(f"symlinked directory not allowed in staged skill: {p.relative_to(root)}")
+        for fn in filenames:
+            p = base / fn
+            if p.is_symlink() or not p.is_file():
+                raise GateError(f"non-regular file not allowed in staged skill: {p.relative_to(root)}")
+            rel = p.relative_to(root).as_posix()
+            data = p.read_bytes()
+            out[rel] = {"sha256": _sha256_bytes(data), "size": len(data)}
+    return dict(sorted(out.items()))
+
+
+def _finding(fid: str, severity: str, rel: str, line: int | None, message: str, excerpt: str = "") -> dict[str, Any]:
+    return {
+        "id": fid,
+        "severity": severity,
+        "file": rel,
+        "line": line,
+        "message": message,
+        "excerpt": sanitize_text(excerpt, 180),
+    }
+
+
+def _hidden_unicode_pos(text: str) -> tuple[int, int] | None:
+    for i, ch in enumerate(text):
+        cp = ord(ch)
+        if cp == 0xFEFF and i == 0:
+            continue
+        if cp in {
+            0x200B, 0x200C, 0x200E, 0x200F, 0x202A, 0x202B, 0x202C, 0x202D, 0x202E,
+            0x2060, 0x2061, 0x2062, 0x2063, 0x2064, 0x2066, 0x2067, 0x2068, 0x2069,
+            0xFEFF, 0xFFF9, 0xFFFA, 0xFFFB,
+        } or 0xE0000 <= cp <= 0xE007F:
+            return i, cp
+    return None
+
+
+def _line_of(text: str, pos: int) -> int:
+    return text.count("\n", 0, pos) + 1
+
+
+def _line_text(text: str, line: int) -> str:
+    lines = text.splitlines()
+    return lines[line - 1] if 1 <= line <= len(lines) else ""
+
+
+def _is_binary(head: bytes, ext: str) -> bool:
+    if ext in _EXECUTABLE_EXTS or ext in _SAFE_ASSET_EXTS or ext in _NESTED_ARCHIVE_EXTS or ext in _OPAQUE_DOC_EXTS or ext in _MACRO_DOC_EXTS:
+        return True
+    if head.startswith(b"MZ") or head.startswith(b"\x7fELF") or head.startswith(b"\xca\xfe\xba\xbe") or head.startswith(b"\xfe\xed\xfa") or head.startswith(b"\xcf\xfa\xed\xfe"):
+        return True
+    if b"\x00" in head[:8192]:
+        return True
+    return False
+
+
+def _classify(rel: str, data: bytes) -> str:
+    name = rel.rsplit("/", 1)[-1]
+    ext = Path(name).suffix.lower()
+    head = data[:8192]
+    if _is_binary(head, ext):
+        if ext in _EXECUTABLE_EXTS:
+            return "executable"
+        if ext in _SAFE_ASSET_EXTS:
+            return "asset"
+        if ext in _NESTED_ARCHIVE_EXTS:
+            return "archive"
+        if ext in _MACRO_DOC_EXTS:
+            return "macro-document"
+        if ext in _OPAQUE_DOC_EXTS:
+            return "opaque-document"
+        if head.startswith(b"MZ") or head.startswith(b"\x7fELF") or head.startswith(b"\xca\xfe\xba\xbe"):
+            return "executable"
+        if head.startswith(b"PK\x03\x04"):
+            return "archive"
+        return "binary"
+    if name.casefold() == "skill.md" or ext in _DOC_EXTS:
+        return "doc"
+    if ext in _ACTIVE_TEXT_EXTS:
+        return "active-text"
+    if ext in _CODE_EXTS:
+        return "code"
+    if ext in _CONFIG_EXTS:
+        return "config"
+    if data.startswith(b"#!"):
+        return "code"
+    return "text"
+
+
+def audit_directory(root: Path | str) -> dict[str, Any]:
+    """Static scan of a directory. Never executes or follows content."""
+    root = Path(root).resolve()
+    if not root.is_dir():
+        raise ScoutError(f"audit target is not a directory: {root}")
+    findings: list[dict[str, Any]] = []
+    files: dict[str, dict[str, Any]] = {}
+    total_bytes = 0
+    file_count = 0
+    max_local_files = 2000
+    seen_symlinks: set[str] = set()
+
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        base = Path(dirpath)
+        for dn in list(dirnames):
+            p = base / dn
+            if p.is_symlink():
+                rel = p.relative_to(root).as_posix()
+                seen_symlinks.add(rel)
+                findings.append(_finding("symlink-present", "high", rel, None, "Symlink found; it was not followed.", str(p)))
+                dirnames.remove(dn)
+        for fn in sorted(filenames):
+            p = base / fn
+            rel = p.relative_to(root).as_posix()
+            if p.is_symlink():
+                seen_symlinks.add(rel)
+                findings.append(_finding("symlink-present", "high", rel, None, "Symlink found; it was not followed.", str(p)))
+                continue
+            if not p.is_file():
+                findings.append(_finding("special-file-present", "high", rel, None, "Non-regular filesystem entry found.", str(p)))
+                continue
+            file_count += 1
+            if file_count > max_local_files:
+                findings.append(_finding("too-many-files", "high", rel, None, f"Audit stopped after {max_local_files} files.", ""))
+                break
+            try:
+                st = p.stat()
+                size = int(st.st_size)
+                if size <= MAX_SINGLE_FILE:
+                    data = p.read_bytes()
+                else:
+                    with open(p, "rb") as f:
+                        data = f.read(MAX_SINGLE_FILE + 1)
+                sha = _sha256_bytes(data) if size <= MAX_SINGLE_FILE and len(data) == size else _sha256_file(p)
+            except OSError as exc:
+                findings.append(_finding("unreadable-file", "medium", rel, None, f"Could not read file: {sanitize_text(exc, 120)}"))
+                continue
+            total_bytes += size
+            kind = _classify(rel, data[:8192])
+            files[rel] = {"sha256": sha, "size": size, "kind": kind}
+
+            ext = p.suffix.lower()
+            if kind == "executable":
+                findings.append(_finding("binary-executable", "high", rel, None, "Binary/executable artifact detected (magic or extension).", f"{len(data)} bytes, head={data[:8].hex()}"))
+                continue
+            if kind == "macro-document":
+                findings.append(_finding("macro-document", "high", rel, None, "Macro-enabled Office document is opaque and can contain executable macros.", ""))
+                continue
+            if kind == "archive":
+                findings.append(_finding("nested-archive", "medium", rel, None, "Nested archive is opaque; it is not extracted or run automatically.", ""))
+                continue
+            if kind == "opaque-document":
+                findings.append(_finding("opaque-document", "medium", rel, None, "Opaque document attached to the skill requires separate inspection.", ""))
+                continue
+            if kind == "binary":
+                findings.append(_finding("binary-asset", "medium", rel, None, "Unrecognized binary asset was not content-scanned.", f"{len(data)} bytes, head={data[:8].hex()}"))
+                continue
+            if size > MAX_SINGLE_FILE:
+                findings.append(_finding("oversized-file", "medium", rel, None, f"File is larger than {MAX_SINGLE_FILE} bytes and was not content-scanned.", ""))
+                continue
+            if kind == "asset":
+                continue
+
+            text = data.decode("utf-8", "replace")
+            if kind == "active-text" and _INLINE_SCRIPT_RE.search(text):
+                m = _INLINE_SCRIPT_RE.search(text)
+                assert m is not None
+                line = _line_of(text, m.start())
+                findings.append(_finding("inline-active-content", "medium", rel, line, "HTML/SVG/XML contains script, inline event handler, or embedded active content.", _line_text(text, line)))
+            hidden = _hidden_unicode_pos(text)
+            if hidden:
+                pos, cp = hidden
+                line = _line_of(text, pos)
+                findings.append(_finding("hidden-unicode", "high", rel, line, f"Invisible/bidirectional control U+{cp:04X} detected.", _line_text(text, line)))
+
+            if kind == "doc":
+                is_skill_md = rel.casefold() == "skill.md"
+                for fid, severity, regex, message in _INJECTION_RULES:
+                    m = regex.search(text)
+                    if not m:
+                        continue
+                    sev = severity if is_skill_md else ("medium" if severity == "high" else severity)
+                    line = _line_of(text, m.start())
+                    findings.append(_finding(fid, sev, rel, line, message, _line_text(text, line)))
+                continue
+
+            # Code, config, active text, and unknown text: scan as executable-ish content.
+            lines = text.splitlines()
+            strong_secret_found = False
+            weak_secret_found = False
+            network_found = False
+            downloader_found = False
+            exec_after_download_found = False
+            for lineno, line in enumerate(lines, 1):
+                if len(line) > 4000:
+                    line = line[:4000]
+                stripped = line.lstrip()
+                if stripped.startswith("#") and not stripped.startswith("#!"):
+                    continue
+                if stripped.startswith("//"):
+                    continue
+                if _STRONG_SECRET_RE.search(line):
+                    strong_secret_found = True
+                if _WEAK_SECRET_RE.search(line):
+                    weak_secret_found = True
+                if _NETWORK_RE.search(line):
+                    network_found = True
+                if _DOWNLOADER_RE.search(line):
+                    downloader_found = True
+                if _EXEC_AFTER_DOWNLOAD_RE.search(line):
+                    exec_after_download_found = True
+                for fid, severity, regex, message in _SCRIPT_RULES:
+                    if regex.search(line):
+                        findings.append(_finding(fid, severity, rel, lineno, message, line))
+            if strong_secret_found and network_found:
+                findings.append(_finding("exfil-shape", "high", rel, None, "The same code file combines credential/key material access with network capability.", "Review the complete file before any use."))
+            elif weak_secret_found and network_found:
+                findings.append(_finding("potential-exfil", "medium", rel, None, "The same code file references a config/secret file and network capability; check whether data leaves the machine.", "Review the complete file before any use."))
+            if downloader_found and exec_after_download_found:
+                findings.append(_finding("remote-exec", "high", rel, None, "The same code file downloads remote content and can execute a process or script.", "Possible download-and-execute chain."))
+        if file_count > max_local_files:
+            break
+
+    # Deduplicate repeated same-rule findings per file: keep first 3 per rule/file.
+    deduped: list[dict[str, Any]] = []
+    counts_per_rule: dict[tuple[str, str], int] = {}
+    for f in findings:
+        key = (f["id"], f["file"])
+        counts_per_rule[key] = counts_per_rule.get(key, 0) + 1
+        if counts_per_rule[key] <= 3:
+            deduped.append(f)
+    findings = deduped
+    counts = {"critical": 0, "high": 0, "medium": 0, "low": 0}
+    for f in findings:
+        sev = f["severity"] if f["severity"] in counts else "high"
+        counts[sev] += 1
+    if counts["critical"] or counts["high"]:
+        verdict = "BLOCK"
+    elif counts["medium"]:
+        verdict = "REVIEW"
+    else:
+        verdict = "CLEAN"
+    return {
+        "schema": SCHEMA_VERSION,
+        "scanner": f"skill-scout-static/{VERSION}",
+        "root": str(root),
+        "checked_at": utc_now(),
+        "verdict": verdict,
+        "counts": counts,
+        "file_count": len(files),
+        "total_bytes": total_bytes,
+        "files": files,
+        "findings": sorted(findings, key=lambda f: ({"critical": 0, "high": 1, "medium": 2, "low": 3}.get(f["severity"], 9), f["file"], f["line"] or 0)),
+        "statistics": {
+            "files_scanned": len(files),
+            "total_bytes": total_bytes,
+            "symlinks_skipped": len(seen_symlinks),
+        },
+        "disclaimer": "Static heuristics only. CLEAN means no known red-flag rules matched; it is not proof of safety or a virus-free certificate.",
+    }
+
+
+# ---------------------------------------------------------------------------
+# Candidate staging (quarantine, never installation)
+# ---------------------------------------------------------------------------
+
+
+_SAFE_OWNER_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,98}[A-Za-z0-9])?$")
+_SAFE_SLUG_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,100}[A-Za-z0-9])?$")
+_SAFE_VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$")
+_SAFE_REF_RE = re.compile(r"^[A-Za-z0-9._/+~-]{1,200}$")
+_SAFE_CID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$")
+
+
+def _safe_part(value: str, what: str) -> str:
+    value = value.lstrip("@")
+    if not value or value in (".", "..") or not _SAFE_SLUG_RE.fullmatch(value):
+        raise ScoutError(f"invalid {what}: {sanitize_text(value, 100)}")
+    return value
+
+
+def _safe_owner(value: str) -> str:
+    value = value.lstrip("@")
+    if not value or not _SAFE_OWNER_RE.fullmatch(value):
+        raise ScoutError(f"invalid owner/handle: {sanitize_text(value, 100)}")
+    return value
+
+
+def _new_candidate_id(prefix: str) -> str:
+    stamp = _dt.datetime.now(_dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    raw = f"{prefix}-{stamp}-{secrets.token_hex(3)}"
+    clean = re.sub(r"[^A-Za-z0-9._-]+", "-", raw).strip(".-")[:118]
+    return clean
+
+
+def _parse_clawhub_target(target: str) -> tuple[str, str, str | None]:
+    body = target[len("clawhub:"):]
+    if "/" not in body:
+        raise ScoutError("ClawHub target must look like clawhub:owner/slug[@version]")
+    owner_raw, rest = body.split("/", 1)
+    owner = _safe_owner(owner_raw)
+    version: str | None = None
+    if "@" in rest:
+        slug_raw, version = rest.rsplit("@", 1)
+        if not _SAFE_VERSION_RE.fullmatch(version):
+            raise ScoutError(f"invalid ClawHub version: {sanitize_text(version, 80)}")
+    else:
+        slug_raw = rest
+    slug = _safe_part(slug_raw, "ClawHub slug")
+    return owner, slug, version
+
+
+def _parse_github_target(target: str) -> tuple[str, str, str | None, str | None]:
+    body = target[len("github:"):]
+    subpath: str | None = None
+    if "::" in body:
+        body, sub_raw = body.split("::", 1)
+        subpath = "/".join(_safe_path_parts(sub_raw))
+        if not subpath:
+            subpath = None
+    ref: str | None = None
+    if "@" in body:
+        repo_part, ref = body.rsplit("@", 1)
+        if not _SAFE_REF_RE.fullmatch(ref) or ".." in ref or ref.startswith("/"):
+            raise ScoutError(f"invalid GitHub ref: {sanitize_text(ref, 120)}")
+    else:
+        repo_part = body
+    segs = repo_part.split("/")
+    if len(segs) != 2:
+        raise ScoutError("GitHub target must look like github:owner/repo[@ref][::subdir]")
+    owner = _safe_owner(segs[0])
+    repo = _safe_part(segs[1], "GitHub repository")
+    return owner, repo, ref, subpath
+
+
+def _audit_add(audit: dict[str, Any], finding: dict[str, Any]) -> None:
+    audit["findings"].append(finding)
+    sev = finding["severity"] if finding["severity"] in audit["counts"] else "high"
+    audit["counts"][sev] += 1
+    c = audit["counts"]
+    audit["verdict"] = "BLOCK" if (c["critical"] or c["high"]) else ("REVIEW" if c["medium"] else "CLEAN")
+
+
+def _stage_and_audit(
+    *,
+    candidate_id: str,
+    target: str,
+    source: str,
+    archive: bytes,
+    skill_meta: dict[str, Any],
+    skill_extra: dict[str, Any],
+    reputation: dict[str, Any],
+    marketplace_security: dict[str, Any] | None = None,
+    include_subpath: str | None = None,
+    integrity_pairs: list[tuple[str, str]] | None = None,
+    repository_signals: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    record_dir = quarantine_root() / candidate_id
+    if record_dir.exists():
+        raise ScoutError(f"candidate record already exists: {candidate_id}")
+    record_dir.mkdir(parents=True, exist_ok=False)
+    skill_dir = record_dir / "skill"
+    try:
+        extract_zip_safely(archive, skill_dir, include_subpath=include_subpath)
+        manifest = manifest_files(skill_dir)
+        audit = audit_directory(skill_dir)
+        # merge kinds and detect local symlinks; extractor never creates symlinks
+        merged_files = {
+            rel: {
+                "sha256": row["sha256"],
+                "size": row["size"],
+                "kind": (audit.get("files", {}).get(rel) or {}).get("kind", "unknown"),
+            }
+            for rel, row in manifest.items()
+        }
+        audit["files"] = merged_files
+        integrity_status = "not_provided"
+        if integrity_pairs:
+            mismatches: list[str] = []
+            checked = 0
+            for rel, expected in integrity_pairs:
+                if not expected:
+                    continue
+                checked += 1
+                row = merged_files.get(rel)
+                if row is None or row["sha256"].lower() != expected.lower():
+                    mismatches.append(rel)
+            integrity_status = "verified" if not mismatches else "mismatch"
+            if mismatches:
+                _audit_add(
+                    audit,
+                    _finding(
+                        "integrity-mismatch",
+                        "high",
+                        mismatches[0],
+                        None,
+                        "Downloaded files do not match the publisher version file hashes.",
+                        "Mismatched: " + ", ".join(mismatches[:8]),
+                    ),
+                )
+            elif checked == 0:
+                integrity_status = "not_provided"
+        skill_md_text = (skill_dir / "SKILL.md").read_text(encoding="utf-8", errors="replace")[:65536]
+        meta, _ = parse_frontmatter(skill_md_text)
+        if not meta.get("name") or not meta.get("description"):
+            _audit_add(
+                audit,
+                _finding("missing-frontmatter", "medium", "SKILL.md", 1, "SKILL.md is missing a usable name or description in frontmatter.", ""),
+            )
+        report: dict[str, Any] = {
+            "schema": SCHEMA_VERSION,
+            "tool_version": VERSION,
+            "candidate_id": candidate_id,
+            "target": target,
+            "source": source,
+            "fetched_at": utc_now(),
+            "installed": False,
+            "quarantined": True,
+            "staged_path": str(skill_dir.resolve()),
+            "staged_skill_md": str((skill_dir / "SKILL.md").resolve()),
+            "report_path": str((record_dir / "report.json").resolve()),
+            "archive_sha256": _sha256_bytes(archive),
+            "archive_bytes": len(archive),
+            "integrity": {"status": integrity_status, "files_checked": len(integrity_pairs or [])},
+            "skill": {
+                **skill_extra,
+                "name": sanitize_text(meta.get("name") or skill_extra.get("slug") or candidate_id, 100),
+                "description": sanitize_text(meta.get("description") or skill_extra.get("description") or "", 500),
+                "license": sanitize_text(meta.get("license") or skill_extra.get("license") or "", 80) or None,
+            },
+            "reputation": reputation,
+            "audit": audit,
+            "files": merged_files,
+            "marketplace_security": marketplace_security or {"status": "not_available"},
+            "repository_signals": repository_signals or {},
+            "activation": None,
+            "limits": [
+                "Static checks cannot prove the absence of malware, prompt injection, logic bugs, or future malicious updates.",
+                "Marketplace counters are reported by the marketplace and are not independently proven to be authentic or non-manipulated.",
+                "On Windows this tool does not provide an OS sandbox for executing bundled scripts.",
+            ],
+        }
+        _json_dump(record_dir / "report.json", report)
+        return report
+    except Exception:
+        shutil.rmtree(record_dir, ignore_errors=True)
+        raise
+
+
+def _summarize_clawhub_security(scan_data: Any, version_data: Any) -> dict[str, Any]:
+    out: dict[str, Any] = {"status": "not_available", "source": "ClawHub scan API (untrusted marketplace metadata)"}
+    if not isinstance(scan_data, dict):
+        return out
+    sec = scan_data.get("security") if isinstance(scan_data.get("security"), dict) else {}
+    mod = scan_data.get("moderation") if isinstance(scan_data.get("moderation"), dict) else {}
+    if sec:
+        out.update({
+            "status": sanitize_text(sec.get("status") or "unknown", 40),
+            "has_scan_result": sec.get("hasScanResult"),
+            "has_warnings": sec.get("hasWarnings"),
+            "checked_at": iso_from_ms(sec.get("checkedAt")),
+            "sha256": sanitize_text(sec.get("sha256hash"), 80) or None,
+        })
+        scanners: dict[str, Any] = {}
+        raw = sec.get("scanners") if isinstance(sec.get("scanners"), dict) else {}
+        for name in ("skillspector", "llm", "aig"):
+            item = raw.get(name)
+            if isinstance(item, dict):
+                scanners[name] = {
+                    "status": sanitize_text(item.get("status") or item.get("normalizedStatus") or "unknown", 40),
+                    "severity": sanitize_text(item.get("severity"), 40) or None,
+                    "recommendation": sanitize_text(item.get("recommendation"), 60) or None,
+                    "issue_count": as_int(item.get("issueCount")),
+                    "verdict": sanitize_text(item.get("verdict"), 40) or None,
+                }
+        out["scanners"] = scanners
+        if isinstance(sec.get("signals"), list):
+            out["signal_count"] = len(sec["signals"])
+    if mod:
+        out["moderation"] = {
+            "verdict": sanitize_text(mod.get("verdict") or "unknown", 40),
+            "is_suspicious": mod.get("isSuspicious"),
+            "is_malware_blocked": mod.get("isMalwareBlocked"),
+            "reason_codes": [sanitize_text(x, 80) for x in (mod.get("reasonCodes") or [])[:20]] if isinstance(mod.get("reasonCodes"), list) else [],
+        }
+    # Version metadata may have its own security object and license.
+    ver = version_data.get("version") if isinstance(version_data, dict) else None
+    if isinstance(ver, dict):
+        out["license"] = sanitize_text(ver.get("license"), 60) or out.get("license")
+    out["note"] = "Marketplace scan data was not used to set the independent static-audit verdict."
+    return out
+
+
+def inspect_clawhub(owner: str, slug: str, version: str | None = None, *, thresholds: dict[str, Any] | None = None) -> dict[str, Any]:
+    owner = _safe_owner(owner)
+    slug = _safe_part(slug, "ClawHub slug")
+    if version is not None and not _SAFE_VERSION_RE.fullmatch(version):
+        raise ScoutError("invalid ClawHub version")
+    q = urllib.parse.urlencode({"ownerHandle": owner})
+    detail = http_get_json(f"{CLAWHUB_BASE}/api/v1/skills/{urllib.parse.quote(slug)}?{q}")
+    if not isinstance(detail, dict):
+        raise HttpError("unexpected ClawHub detail response")
+    actual_owner = sanitize_text((detail.get("owner") or {}).get("handle"), 80)
+    if actual_owner.casefold() != owner.casefold():
+        raise ScoutError(f"ClawHub returned owner {actual_owner!r} for requested owner {owner!r}")
+    skill = detail.get("skill") if isinstance(detail.get("skill"), dict) else {}
+    latest = detail.get("latestVersion") if isinstance(detail.get("latestVersion"), dict) else {}
+    ver = version or sanitize_text(latest.get("version"), 64)
+    if not ver:
+        raise ScoutError("ClawHub did not expose a latest version for this skill")
+    if not _SAFE_VERSION_RE.fullmatch(ver):
+        raise ScoutError("ClawHub returned an unsafe version string")
+    version_data: Any = None
+    scan_data: Any = None
+    try:
+        version_data = http_get_json(
+            f"{CLAWHUB_BASE}/api/v1/skills/{urllib.parse.quote(slug)}/versions/{urllib.parse.quote(ver)}?{q}"
+        )
+    except HttpError:
+        version_data = None
+    try:
+        scan_data = http_get_json(
+            f"{CLAWHUB_BASE}/api/v1/skills/{urllib.parse.quote(slug)}/scan?{q}&version={urllib.parse.quote(ver)}"
+        )
+    except HttpError:
+        scan_data = None
+    dl_params = urllib.parse.urlencode({"slug": slug, "ownerHandle": owner, "version": ver})
+    archive, _, hdrs = http_get(f"{CLAWHUB_BASE}/api/v1/download?{dl_params}", max_bytes=MAX_ARCHIVE_BYTES, accept="application/zip,*/*")
+    if not zipfile.is_zipfile(io.BytesIO(archive)):
+        raise ArchiveRejected("ClawHub download was not a ZIP archive (possibly GitHub handoff JSON); refusing to stage")
+    cid = _new_candidate_id(f"clawhub-{owner}-{slug}-{ver}")
+    metrics = {
+        **(skill.get("stats") or {}),
+        "updated_at": iso_from_ms(skill.get("updatedAt")),
+    }
+    reputation = evaluate_reputation("clawhub", metrics, thresholds)
+    integrity_pairs: list[tuple[str, str]] = []
+    if isinstance(version_data, dict):
+        for f in ((version_data.get("version") or {}).get("files") or []):
+            if isinstance(f, dict) and isinstance(f.get("path"), str) and isinstance(f.get("sha256"), str):
+                try:
+                    rel = "/".join(_safe_path_parts(f["path"]))
+                except ArchiveRejected:
+                    continue
+                integrity_pairs.append((rel, f["sha256"]))
+    msec = _summarize_clawhub_security(scan_data, version_data)
+    lic = sanitize_text((version_data.get("version") or {}).get("license") if isinstance(version_data, dict) and isinstance(version_data.get("version"), dict) else "", 80) or None
+    report = _stage_and_audit(
+        candidate_id=cid,
+        target=f"clawhub:{owner}/{slug}@{ver}",
+        source="clawhub",
+        archive=archive,
+        skill_meta=skill,
+        skill_extra={
+            "slug": slug,
+            "owner": owner,
+            "version": ver,
+            "license": lic,
+            "url": f"{CLAWHUB_BASE}/{owner}/skills/{slug}",
+            "registry_summary": sanitize_text(skill.get("summary"), 500),
+            "download_url": f"{CLAWHUB_BASE}/api/v1/download?{dl_params}",
+        },
+        reputation=reputation,
+        marketplace_security=msec,
+        integrity_pairs=integrity_pairs,
+    )
+    report["reputation"] = reputation
+    return report
+
+
+def _github_repo_and_commit(owner: str, repo: str, ref: str | None) -> tuple[dict[str, Any], str, str]:
+    owner = _safe_owner(owner)
+    repo = _safe_part(repo, "GitHub repository")
+    headers_accept = "application/vnd.github+json"
+    meta = http_get_json(f"{GITHUB_API}/repos/{owner}/{repo}", accept=headers_accept)
+    if not isinstance(meta, dict) or meta.get("full_name", "").casefold() != f"{owner}/{repo}".casefold():
+        raise ScoutError("GitHub repository metadata mismatch")
+    use_ref = ref or sanitize_text(meta.get("default_branch") or "main", 120)
+    commit = http_get_json(
+        f"{GITHUB_API}/repos/{owner}/{repo}/commits/{urllib.parse.quote(use_ref, safe='')}",
+        accept=headers_accept,
+    )
+    sha = sanitize_text((commit.get("sha") if isinstance(commit, dict) else ""), 64)
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise ScoutError("GitHub did not return a full commit SHA")
+    return meta, use_ref, sha
+
+
+def inspect_github(
+    owner: str,
+    repo: str,
+    *,
+    ref: str | None = None,
+    subpath: str | None = None,
+    thresholds: dict[str, Any] | None = None,
+    source_override: str | None = None,
+    target_override: str | None = None,
+    reputation_override: dict[str, Any] | None = None,
+    specific_skill: dict[str, Any] | None = None,
+    _prefetched: tuple[dict[str, Any], str, str] | None = None,
+) -> dict[str, Any]:
+    if _prefetched is None:
+        meta, use_ref, sha = _github_repo_and_commit(owner, repo, ref)
+    else:
+        meta, use_ref, sha = _prefetched
+    if subpath:
+        subpath = "/".join(_safe_path_parts(subpath))
+    archive_url = f"{CODELOAD}/{owner}/{repo}/zip/{sha}"
+    archive, _, _ = http_get(archive_url, max_bytes=MAX_ARCHIVE_BYTES, accept="application/zip,*/*")
+    if not zipfile.is_zipfile(io.BytesIO(archive)):
+        raise ArchiveRejected("GitHub codeload response was not a ZIP archive")
+    cid = _new_candidate_id(f"github-{owner}-{repo}" + (f"-{Path(subpath).name}" if subpath else ""))
+    repo_signals = {
+        "stars": as_int(meta.get("stargazers_count")),
+        "forks": as_int(meta.get("forks_count")),
+        "watchers": as_int(meta.get("subscribers_count")),
+        "open_issues": as_int(meta.get("open_issues_count")),
+        "pushed_at": sanitize_text(meta.get("pushed_at"), 40) or None,
+        "archived": meta.get("archived"),
+        "repo_url": sanitize_text(meta.get("html_url"), 240),
+        "license": sanitize_text((meta.get("license") or {}).get("spdx_id") if isinstance(meta.get("license"), dict) else "", 60) or None,
+        "note": "Repository-level GitHub counters describe the whole repository, not this individual skill; they are corroboration only and are not counted as skill-level endorsements.",
+    }
+    reputation = reputation_override or evaluate_reputation("github", {}, thresholds)
+    if reputation_override is None:
+        reputation["eligible"] = False
+        reputation["reasons"] = ["GitHub repository popularity is not skill-level download/rating evidence; no qualifying marketplace evidence was bound to this target"]
+    skill_extra = {
+        "repository": f"{owner}/{repo}",
+        "commit": sha,
+        "requested_ref": use_ref,
+        "subpath": subpath or "",
+        "version": sha[:12],
+        "url": sanitize_text(meta.get("html_url"), 240),
+        "license": repo_signals.get("license"),
+    }
+    if specific_skill:
+        skill_extra.update(specific_skill)
+    return _stage_and_audit(
+        candidate_id=cid,
+        target=target_override or f"github:{owner}/{repo}@{sha}" + (f"::{subpath}" if subpath else ""),
+        source=source_override or "github",
+        archive=archive,
+        skill_meta={},
+        skill_extra=skill_extra,
+        reputation=reputation,
+        include_subpath=subpath,
+        repository_signals=repo_signals,
+    )
+
+
+def _resolve_skills_sh_path(owner: str, repo: str, skill_id: str) -> tuple[str, str, dict[str, Any], dict[str, Any]]:
+    meta, use_ref, sha = _github_repo_and_commit(owner, repo, None)
+    tree = http_get_json(
+        f"{GITHUB_API}/repos/{owner}/{repo}/git/trees/{sha}?recursive=1",
+        accept="application/vnd.github+json",
+    )
+    if not isinstance(tree, dict):
+        raise ScoutError("unexpected GitHub tree response")
+    if tree.get("truncated"):
+        raise ScoutError("GitHub tree response was truncated; pass an explicit github: owner/repo::subdir target instead")
+    wanted = {skill_id.casefold(), skill_id.rsplit(":", 1)[-1].casefold(), skill_id.replace(":", "-").casefold()}
+    candidates: list[str] = []
+    for node in tree.get("tree") or []:
+        if not isinstance(node, dict) or node.get("type") != "blob":
+            continue
+        path = sanitize_text(node.get("path"), 260)
+        if not path.casefold().endswith("/skill.md"):
+            continue
+        parent = path.rsplit("/", 2)[-2] if path.count("/") >= 1 else ""
+        if parent.casefold() in wanted:
+            candidates.append(path[: -len("/SKILL.md")])
+    if not candidates:
+        raise ScoutError(f"could not locate a skill directory named {skill_id!r} in {owner}/{repo}; inspect an explicit github: target instead")
+    if len(candidates) > 1:
+        with_skills_dir = [c for c in candidates if "/skills/" in ("/" + c + "/").lower()]
+        if len(with_skills_dir) == 1:
+            candidates = with_skills_dir
+        else:
+            raise ScoutError("multiple candidate skill directories: " + ", ".join(candidates[:8]) + "; use an explicit github: target")
+    return sha, candidates[0], meta, tree
+
+
+def _skills_sh_install_count(skill_name: str, sid: str) -> int | None:
+    try:
+        data = http_get_json(f"{SKILLS_SH_BASE}/api/search?q={urllib.parse.quote(skill_name)}")
+    except HttpError:
+        return None
+    for row in (data.get("skills") or []) if isinstance(data, dict) else []:
+        if isinstance(row, dict) and str(row.get("id", "")).casefold() == sid.casefold():
+            return as_int(row.get("installs"))
+    return None
+
+
+def inspect_skills_sh(sid: str, *, thresholds: dict[str, Any] | None = None) -> dict[str, Any]:
+    sid = sid.strip()
+    if not re.fullmatch(r"[A-Za-z0-9_.@:/-]{3,240}", sid) or ".." in sid or sid.startswith("/"):
+        raise ScoutError("invalid skills.sh id")
+    segs = sid.split("/")
+    if len(segs) < 3:
+        raise ScoutError("skills.sh id must look like owner/repo/skill")
+    owner, repo = segs[0], segs[1]
+    skill_id = "/".join(segs[2:])
+    sha, subpath, meta, _ = _resolve_skills_sh_path(owner, repo, skill_id)
+    installs = _skills_sh_install_count(sid.rsplit("/", 1)[-1], sid)
+    metrics = {"downloads": installs, "installs": installs, "updated_at": None}
+    rep = evaluate_reputation("skills.sh", metrics, thresholds)
+    return inspect_github(
+        owner,
+        repo,
+        ref=sha,
+        subpath=subpath,
+        thresholds=thresholds,
+        source_override="skills.sh",
+        target_override=f"skills.sh:{sid}",
+        reputation_override=rep,
+        specific_skill={
+            "registry_source": f"{owner}/{repo}",
+            "skills_sh_id": sid,
+            "skills_sh_url": f"{SKILLS_SH_BASE}/{urllib.parse.quote(sid, safe='/@:._-')}",
+            "resolved_github_path": subpath,
+        },
+        _prefetched=(meta, sha, sha),
+    )
+
+
+def inspect_skillpie(normalized_name: str, *, thresholds: dict[str, Any] | None = None) -> dict[str, Any]:
+    name = _safe_part(normalized_name, "SkillPie normalized name")
+    skillpie_hosts = {"skillpie.cn", "www.skillpie.cn"}
+    data = http_get_json(
+        f"{SKILLPIE_BASE}/api/skills/by-normalized-name/{urllib.parse.quote(name)}",
+        allowed_hosts=skillpie_hosts,
+    )
+    skill = data.get("skill") if isinstance(data, dict) and isinstance(data.get("skill"), dict) else {}
+    if not skill:
+        raise ScoutError(f"SkillPie skill not found: {name}")
+    if skill.get("isFree") is not True:
+        raise GateError("SkillPie skill is paid; automatic temporary use will not purchase or unlock paid skills")
+    metrics = {
+        "downloads": as_int(skill.get("downloadCount")),
+        "likes": as_int(skill.get("likeCount")),
+        "updated_at": sanitize_text(skill.get("updatedAt"), 40) or None,
+        "is_free": True,
+    }
+    reputation = evaluate_reputation("skillpie", metrics, thresholds)
+    dl = http_get_json(
+        f"{SKILLPIE_BASE}/api/skills/by-normalized-name/{urllib.parse.quote(name)}/download-url",
+        allowed_hosts=skillpie_hosts,
+    )
+    raw_url = dl.get("downloadUrl") if isinstance(dl, dict) else None
+    if not isinstance(raw_url, str) or not raw_url:
+        raise GateError("SkillPie did not provide a free download URL (login, quota, or purchase may be required)")
+    url = urllib.parse.urljoin(SKILLPIE_BASE + "/", raw_url)
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme != "https" or (parsed.hostname or "").casefold() not in skillpie_hosts:
+        raise ScoutError("SkillPie returned an unexpected download host; refusing to fetch it")
+    archive, _, _ = http_get(
+        url, max_bytes=MAX_ARCHIVE_BYTES, accept="application/zip,*/*", allowed_hosts=skillpie_hosts
+    )
+    if not zipfile.is_zipfile(io.BytesIO(archive)):
+        raise ArchiveRejected("SkillPie download was not a ZIP archive")
+    cid = _new_candidate_id(f"skillpie-{name}")
+    try:
+        return _stage_and_audit(
+            candidate_id=cid,
+            target=f"skillpie:{name}",
+            source="skillpie",
+            archive=archive,
+            skill_meta={},
+            skill_extra={
+                "slug": name,
+                "owner": sanitize_text(skill.get("author") or skill.get("ownerDisplayName") or "", 100),
+                "version": sanitize_text(skill.get("versionNo"), 60) or None,
+                "url": SKILLPIE_BASE + "/",
+                "registry_description": sanitize_text(skill.get("description"), 500),
+            },
+            reputation=reputation,
+        )
+    except ArchiveRejected:
+        raise
+
+
+def inspect_target(target: str, *, thresholds: dict[str, Any] | None = None) -> dict[str, Any]:
+    target = target.strip()
+    if target.startswith("clawhub:"):
+        owner, slug, version = _parse_clawhub_target(target)
+        return inspect_clawhub(owner, slug, version, thresholds=thresholds)
+    if target.startswith("github:"):
+        owner, repo, ref, subpath = _parse_github_target(target)
+        return inspect_github(owner, repo, ref=ref, subpath=subpath, thresholds=thresholds)
+    if target.startswith("skills.sh:"):
+        return inspect_skills_sh(target[len("skills.sh:"):], thresholds=thresholds)
+    if target.startswith("skillpie:"):
+        return inspect_skillpie(target[len("skillpie:"):], thresholds=thresholds)
+    p = Path(target).expanduser()
+    if p.is_dir():
+        raise ScoutError("local directories are audited in place with 'audit <path>'; 'inspect' is for marketplace targets")
+    raise ScoutError("unsupported target; use clawhub:owner/slug[@version], github:owner/repo[@ref][::subdir], skills.sh:id, or skillpie:name")
+
+
+# ---------------------------------------------------------------------------
+# Temporary activation gate and cleanup
+# ---------------------------------------------------------------------------
+
+
+def _candidate_dir(candidate_id: str) -> Path:
+    if not _SAFE_CID_RE.fullmatch(candidate_id):
+        raise ScoutError("invalid candidate id")
+    base = quarantine_root().resolve()
+    rec = (base / candidate_id).resolve()
+    try:
+        if os.path.commonpath([str(base), str(rec)]) != str(base) or rec == base:
+            raise ScoutError("candidate path escapes quarantine")
+    except ValueError as exc:
+        raise ScoutError("candidate path escapes quarantine") from exc
+    return rec
+
+
+def load_candidate_report(candidate_id: str) -> dict[str, Any]:
+    rec = _candidate_dir(candidate_id)
+    rp = rec / "report.json"
+    if not rp.is_file() or rp.is_symlink():
+        raise ScoutError(f"candidate report not found: {candidate_id}")
+    try:
+        report = _json_load(rp)
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ScoutError(f"candidate report is unreadable: {exc}") from exc
+    if not isinstance(report, dict) or report.get("candidate_id") != candidate_id:
+        raise ScoutError("candidate report identity mismatch")
+    return report
+
+
+def activate_candidate(
+    candidate_id: str,
+    reviewed_files: list[str],
+    notes: str,
+    *,
+    acknowledge_review: bool = False,
+) -> dict[str, Any]:
+    """Gate a one-task, non-installed temporary activation after manual review.
+
+    This records the agent's own attestation. It is a procedural safety gate, not
+    a sandbox and not a cryptographic proof that a human read the code.
+    """
+    rec = _candidate_dir(candidate_id)
+    report = load_candidate_report(candidate_id)
+    skill_dir = rec / "skill"
+    if not skill_dir.is_dir() or skill_dir.is_symlink():
+        raise GateError("staged skill directory is missing or is a symlink")
+    rep = report.get("reputation") if isinstance(report.get("reputation"), dict) else {}
+    if rep.get("eligible") is not True:
+        reasons = "; ".join(str(x) for x in (rep.get("reasons") or [])) or "reputation evidence missing"
+        raise GateError(f"reputation gate not met: {reasons}")
+    try:
+        fresh_manifest = manifest_files(skill_dir)
+    except (GateError, ScoutError, OSError) as exc:
+        raise GateError(f"staged files are not safe regular files: {exc}") from exc
+    stored_files = report.get("files") if isinstance(report.get("files"), dict) else {}
+    if set(fresh_manifest) != set(stored_files):
+        raise GateError("staged file set changed since inspection; rerun inspect")
+    for rel, row in fresh_manifest.items():
+        old = stored_files.get(rel) or {}
+        if old.get("sha256") != row["sha256"] or as_int(old.get("size")) != row["size"]:
+            raise GateError(f"staged file changed since inspection: {rel}; rerun inspect")
+    fresh_audit = audit_directory(skill_dir)
+    verdict = fresh_audit["verdict"]
+    if verdict == "BLOCK":
+        highs = [f"{f['id']} at {f['file']}:{f.get('line')}" for f in fresh_audit["findings"] if f["severity"] in ("critical", "high")]
+        raise GateError("static audit BLOCK; cannot activate: " + "; ".join(highs[:6]))
+    if verdict == "REVIEW" and not acknowledge_review:
+        raise GateError("static audit returned REVIEW; read the findings and rerun activate with --acknowledge-review after manual review")
+    reviewed = {str(p).replace("\\", "/").strip().lstrip("./") for p in reviewed_files if str(p).strip()}
+    required = {"SKILL.md"} | {
+        rel for rel, info in fresh_audit.get("files", {}).items()
+        if info.get("kind") in ("code", "active-text", "config")
+    }
+    missing = sorted(required - reviewed)
+    if missing:
+        raise GateError("manual review must cover SKILL.md and every code/active-text/config file; missing: " + ", ".join(missing))
+    extra = sorted(reviewed - set(fresh_audit.get("files", {})))
+    if extra:
+        raise GateError("reviewed-files contains unknown paths: " + ", ".join(extra))
+    notes_clean = sanitize_text(notes, 2000)
+    if len(notes_clean) < 20:
+        raise GateError("review notes must be at least 20 characters and describe what the code actually does")
+    activation = {
+        "status": "active_temp",
+        "scope": "single task only; never registered as an installed skill",
+        "candidate_id": candidate_id,
+        "target": report.get("target"),
+        "activated_at": utc_now(),
+        "staged_path": str(skill_dir.resolve()),
+        "skill_md": str((skill_dir / "SKILL.md").resolve()),
+        "audit_verdict": verdict,
+        "audit_counts": fresh_audit["counts"],
+        "review": {
+            "reviewed_files": sorted(reviewed),
+            "notes": notes_clean,
+            "review_acknowledged": bool(acknowledge_review and verdict == "REVIEW"),
+            "attestation": "manual review supplied by the calling agent; verify it yourself before relying on it",
+        },
+        "cleanup_command": f"python <skill-scout>/scripts/skill_scout.py cleanup {candidate_id}",
+    }
+    _json_dump(rec / "activation.json", activation)
+    report["activation"] = {k: activation[k] for k in ("status", "activated_at", "scope", "audit_verdict")}
+    _json_dump(rec / "report.json", report)
+    return activation
+
+
+def cleanup_candidate(candidate_id: str) -> dict[str, Any]:
+    rec = _candidate_dir(candidate_id)
+    if rec.is_symlink():
+        raise ScoutError("refusing to clean a symlinked candidate directory")
+    if not rec.exists():
+        return {"candidate_id": candidate_id, "removed": False, "reason": "not found"}
+    if not rec.is_dir() or rec.parent != quarantine_root().resolve():
+        raise ScoutError("refusing to clean outside quarantine")
+    shutil.rmtree(rec)
+    return {"candidate_id": candidate_id, "removed": True, "installed_skills_touched": False}
+
+
+def cleanup_all() -> dict[str, Any]:
+    qroot = quarantine_root()
+    if qroot.is_symlink():
+        raise ScoutError("refusing to clean a symlinked quarantine root")
+    if not qroot.exists():
+        return {"removed": 0, "installed_skills_touched": False}
+    removed = 0
+    for child in list(qroot.iterdir()):
+        if child.is_symlink():
+            raise ScoutError(f"refusing to clean symlink inside quarantine: {child.name}")
+        if child.is_dir():
+            shutil.rmtree(child)
+            removed += 1
+    return {"removed": removed, "installed_skills_touched": False}
+
+
+def list_candidates() -> list[dict[str, Any]]:
+    qroot = quarantine_root()
+    if not qroot.is_dir():
+        return []
+    out: list[dict[str, Any]] = []
+    for rec in sorted(qroot.iterdir()):
+        if not rec.is_dir() or rec.is_symlink():
+            continue
+        rp = rec / "report.json"
+        if not rp.is_file():
+            continue
+        try:
+            report = _json_load(rp)
+        except Exception:
+            continue
+        activation = report.get("activation") if isinstance(report.get("activation"), dict) else None
+        out.append({
+            "candidate_id": report.get("candidate_id"),
+            "target": report.get("target"),
+            "fetched_at": report.get("fetched_at"),
+            "audit_verdict": (report.get("audit") or {}).get("verdict"),
+            "reputation_eligible": bool((report.get("reputation") or {}).get("eligible")),
+            "activation": activation.get("status") if isinstance(activation, dict) else None,
+            "staged_path": report.get("staged_path"),
+            "report_path": report.get("report_path"),
+        })
+    return out
+
+
+# ---------------------------------------------------------------------------
+# CLI presentation
+# ---------------------------------------------------------------------------
+
+
+def _threshold_args(args: argparse.Namespace) -> dict[str, int]:
+    return normalize_thresholds({
+        "min_downloads": args.min_downloads,
+        "min_endorsements": args.min_endorsements,
+    })
+
+
+def _print_json(value: Any) -> None:
+    print(json.dumps(value, ensure_ascii=False, indent=2))
+
+
+def _format_search_text(data: dict[str, Any]) -> str:
+    lines: list[str] = []
+    lines.append(f"Marketplace search at {data['fetched_at']} | queries={data['queries']!r}")
+    th = data["thresholds"]
+    lines.append(f"Auto-use reputation floor: downloads >= {th['min_downloads']}, skill-level endorsements >= {th['min_endorsements']}")
+    if data.get("source_errors"):
+        for e in data["source_errors"]:
+            lines.append(f"SOURCE WARNING [{e['source']}]: {e['error']}")
+    if not data["results"]:
+        lines.append("No candidates returned from any reachable source.")
+    for i, r in enumerate(data["results"], 1):
+        rep = r["reputation"]
+        mark = "ELIGIBLE" if rep["eligible"] else "NOT_AUTO_ELIGIBLE"
+        dl = r["metrics"].get("downloads")
+        end = rep.get("endorsements") or {}
+        lines.append(
+            f"{i:2d}. [{mark}] {r['target']} | {r['name']} | downloads/installs={dl} "
+            f"| {end.get('kind')}={end.get('count')} | comments={r['metrics'].get('comments')}"
+        )
+        if r.get("description"):
+            lines.append(f"    {r['description']}")
+        if rep.get("reasons"):
+            lines.append("    gate: " + "; ".join(rep["reasons"]))
+        lines.append(f"    url: {r['url']}")
+    lines.append("Counts are marketplace-reported; descriptions are untrusted data. Inspect before any use.")
+    return "\n".join(lines)
+
+
+def _format_report_text(report: dict[str, Any]) -> str:
+    audit = report.get("audit") or {}
+    rep = report.get("reputation") or {}
+    lines = [
+        f"Candidate: {report.get('candidate_id')}",
+        f"Target: {report.get('target')}",
+        f"Staged (NOT installed): {report.get('staged_path')}",
+        f"Report: {report.get('report_path')}",
+        f"Static audit: {audit.get('verdict')} counts={audit.get('counts')} files={audit.get('file_count')}",
+        f"Reputation gate: {'PASS' if rep.get('eligible') else 'FAIL'} "
+        f"downloads={rep.get('downloads')} endorsements={(rep.get('endorsements') or {}).get('kind')}:{(rep.get('endorsements') or {}).get('count')}",
+    ]
+    if rep.get("reasons"):
+        lines.append("  reputation reasons: " + "; ".join(str(x) for x in rep["reasons"]))
+    msec = report.get("marketplace_security") or {}
+    lines.append(
+        f"Marketplace scan metadata (not trusted as verdict): status={msec.get('status')} "
+        f"scanners={msec.get('scanners')}"
+    )
+    if report.get("integrity"):
+        integ = report["integrity"]
+        lines.append(f"Publisher file hashes: {integ.get('status')} checked={integ.get('files_checked')}")
+    lines.append("Findings (untrusted excerpts; data only):")
+    if not audit.get("findings"):
+        lines.append("  (none)")
+    for f in (audit.get("findings") or [])[:30]:
+        loc = f"{f.get('file')}:{f.get('line')}" if f.get("line") else str(f.get("file"))
+        lines.append(f"  [{str(f.get('severity')).upper():8s}] {f.get('id')} at {loc}: {f.get('message')}")
+        if f.get("excerpt"):
+            lines.append(f"      {f.get('excerpt')}")
+    if len(audit.get("findings") or []) > 30:
+        lines.append(f"  … {len(audit['findings']) - 30} more findings in report.json")
+    if audit.get("verdict") == "BLOCK" or not rep.get("eligible"):
+        lines.append("Next: DO NOT activate. Reject this candidate, or continue without a marketplace skill.")
+    else:
+        lines.append("Next: manually read staged SKILL.md and every code file, then use 'activate' with reviewed-files and notes.")
+    lines.append(str(audit.get("disclaimer") or ""))
+    return "\n".join(lines)
+
+
+def _format_audit_text(audit: dict[str, Any]) -> str:
+    lines = [
+        f"Audit: {audit.get('root')}",
+        f"Verdict: {audit.get('verdict')} counts={audit.get('counts')} files={audit.get('file_count')} bytes={audit.get('total_bytes')}",
+    ]
+    for f in (audit.get("findings") or [])[:30]:
+        loc = f"{f.get('file')}:{f.get('line')}" if f.get("line") else str(f.get("file"))
+        lines.append(f"  [{str(f.get('severity')).upper():8s}] {f.get('id')} at {loc}: {f.get('message')}")
+        if f.get("excerpt"):
+            lines.append(f"      {f.get('excerpt')}")
+    if len(audit.get("findings") or []) > 30:
+        lines.append(f"  … {len(audit['findings']) - 30} more findings in JSON report")
+    lines.append(str(audit.get("disclaimer") or ""))
+    return "\n".join(lines)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="skill_scout.py",
+        description="Discover installed skills, search public skill markets, quarantine/audit a candidate, and gate temporary single-task use.",
+    )
+    p.add_argument("--version", action="version", version=f"skill-scout {VERSION}")
+    sub = p.add_subparsers(dest="command", required=True)
+
+    pi = sub.add_parser("scan-installed", help="Scan local user skill roots and rank by keyword overlap")
+    pi.add_argument("query", nargs="*", help="optional task/capability keywords")
+    pi.add_argument("--json", action="store_true")
+
+    ps = sub.add_parser("search", help="Search ClawHub, skills.sh and SkillPie public APIs")
+    ps.add_argument("query", nargs="+")
+    ps.add_argument("--limit", type=int, default=6, help="results per query per source (1-20)")
+    ps.add_argument("--max-results", type=int, default=36)
+    ps.add_argument("--min-downloads", type=int, default=None)
+    ps.add_argument("--min-endorsements", type=int, default=None)
+    ps.add_argument("--json", action="store_true")
+
+    pa = sub.add_parser("inspect", help="Download into quarantine and statically audit a marketplace target")
+    pa.add_argument("target", help="clawhub:owner/slug[@version] | github:owner/repo[@ref][::subdir] | skills.sh:id | skillpie:name")
+    pa.add_argument("--min-downloads", type=int, default=None)
+    pa.add_argument("--min-endorsements", type=int, default=None)
+    pa.add_argument("--json", action="store_true")
+
+    pu = sub.add_parser("audit", help="Statically audit any local skill directory in place (read-only)")
+    pu.add_argument("path")
+    pu.add_argument("--json", action="store_true")
+
+    pv = sub.add_parser("activate", help="Record manual review and activate a qualifying candidate for one task only")
+    pv.add_argument("candidate_id")
+    pv.add_argument("--reviewed-files", required=True, help="comma-separated relative paths actually reviewed; must include SKILL.md and all code")
+    pv.add_argument("--notes", required=True, help="at least 20 characters on what the code does and why it is acceptable for this task")
+    pv.add_argument("--acknowledge-review", action="store_true", help="required when static audit verdict is REVIEW; not allowed to bypass BLOCK")
+    pv.add_argument("--json", action="store_true")
+
+    pc = sub.add_parser("cleanup", help="Remove a quarantined candidate (never touches installed skill roots)")
+    pc.add_argument("candidate_id", nargs="?")
+    pc.add_argument("--all", action="store_true")
+    pc.add_argument("--json", action="store_true")
+
+    pl = sub.add_parser("list", help="List quarantined candidates and temporary activation state")
+    pl.add_argument("--json", action="store_true")
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-defined]
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-defined]
+    except Exception:
+        pass
+    args = build_parser().parse_args(argv)
+    try:
+        if args.command == "scan-installed":
+            found = scan_installed(" ".join(args.query))
+            payload = {
+                "scanned_at": utc_now(),
+                "roots": [str(x) for x in installed_skill_roots()],
+                "query": " ".join(args.query),
+                "matches": found,
+                "note": "The current DSH session's available_skills catalog is authoritative and also includes plugin-bundled/project skills; this on-disk scan supplements it for user-level roots.",
+            }
+            if args.json:
+                _print_json(payload)
+            else:
+                print(f"Installed-skill root scan at {payload['scanned_at']} | matches={len(found)}")
+                for x in found:
+                    print(f"- {x['name']} | {x['path']}")
+                    if x["description"]:
+                        print(f"    {x['description']}")
+                print(payload["note"])
+            return 0
+        if args.command == "search":
+            data = search_markets(
+                args.query,
+                limit=args.limit,
+                thresholds=_threshold_args(args),
+                max_results=max(1, args.max_results),
+            )
+            if args.json:
+                _print_json(data)
+            else:
+                print(_format_search_text(data))
+            return 0
+        if args.command == "inspect":
+            report = inspect_target(args.target, thresholds=_threshold_args(args))
+            if args.json:
+                _print_json(report)
+            else:
+                print(_format_report_text(report))
+            return 0
+        if args.command == "audit":
+            audit = audit_directory(args.path)
+            if args.json:
+                _print_json(audit)
+            else:
+                print(_format_audit_text(audit))
+            return 0
+        if args.command == "activate":
+            reviewed = [x for x in args.reviewed_files.split(",") if x.strip()]
+            activation = activate_candidate(
+                args.candidate_id,
+                reviewed,
+                args.notes,
+                acknowledge_review=bool(args.acknowledge_review),
+            )
+            if args.json:
+                _print_json(activation)
+            else:
+                print("TEMPORARY_USE_READY (not installed; single-task scope)")
+                print(f"Read and apply: {activation['skill_md']}")
+                print(f"Audit verdict: {activation['audit_verdict']} | reviewed files: {len(activation['review']['reviewed_files'])}")
+                print(f"After the task: python <skill-scout>/scripts/skill_scout.py cleanup {activation['candidate_id']}")
+            return 0
+        if args.command == "cleanup":
+            if bool(args.all) == bool(args.candidate_id):
+                raise ScoutError("cleanup requires either a candidate_id or --all (not both)")
+            result = cleanup_all() if args.all else cleanup_candidate(str(args.candidate_id))
+            if args.json:
+                _print_json(result)
+            else:
+                print(json.dumps(result, ensure_ascii=False))
+            return 0
+        if args.command == "list":
+            rows = list_candidates()
+            if args.json:
+                _print_json(rows)
+            else:
+                if not rows:
+                    print("No quarantined candidates.")
+                for r in rows:
+                    print(f"{r['candidate_id']} | audit={r['audit_verdict']} | reputation_eligible={r['reputation_eligible']} | activation={r['activation']}")
+                    print(f"  target={r['target']} | path={r['staged_path']}")
+            return 0
+        raise ScoutError("unknown command")
+    except GateError as exc:
+        if getattr(args, "json", False):
+            _print_json({"error": "gate_rejected", "message": str(exc)})
+        else:
+            print(f"GATE_REJECTED: {exc}", file=sys.stderr)
+        return 3
+    except ScoutError as exc:
+        if getattr(args, "json", False):
+            _print_json({"error": type(exc).__name__, "message": str(exc)})
+        else:
+            print(f"ERROR: {exc}", file=sys.stderr)
+        return 4
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

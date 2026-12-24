@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Skill Scout Settings Harness</title>
+  <style>
+    :root {
+      --dsw-alias-bg-base: transparent;
+      --harness-bg: #f6f3ec;
+      --dsw-alias-bg-layer-1: #fffdf8;
+      --dsw-alias-bg-layer-2: #f0ece3;
+      --dsw-alias-border-l1: #ded7ca;
+      --dsw-alias-border-l2: #c8bfae;
+      --dsw-alias-brand-primary: #35628c;
+      --dsw-alias-label-primary: #202a33;
+      --dsw-alias-label-secondary: #5d6873;
+      --dsw-alias-label-inverse: #ffffff;
+      --dsw-alias-state-success-primary: #21805d;
+      --dsw-alias-state-warn-primary: #a36516;
+      --dsw-alias-state-error-primary: #b23b3b;
+      --dsw-alias-state-idle-primary: #969da5;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      padding: 28px;
+      background: var(--harness-bg);
+      color: var(--dsw-alias-label-primary);
+      font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif;
+    }
+    #root { max-width: 920px; margin: 0 auto; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script src="/vendor/react.development.js"></script>
+  <script src="/vendor/react-dom.development.js"></script>
+  <script>
+    let pluginDefinition;
+    window.__ModuleLoader__ = { load(definition) { pluginDefinition = definition; } };
+  </script>
+  <script src="/client.js"></script>
+  <script>
+    const listeners = new Set();
+    let snapshot = {
+      value: { minDownloads: 1000, minStars: 20 },
+      writable: true,
+      status: "ready",
+    };
+    const calls = [];
+    const scope = {
+      getSnapshot() { return snapshot; },
+      subscribe(listener) {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      async set(field, value) {
+        calls.push({ field, value });
+        await new Promise((resolve) => setTimeout(resolve, 90));
+        snapshot = { ...snapshot, value: { ...snapshot.value, [field]: value } };
+        for (const listener of Array.from(listeners)) listener();
+        window.__calls = calls;
+        return true;
+      },
+    };
+    const locale = {
+      getSnapshot() { return { active: "zh-CN" }; },
+      subscribe() { return () => {}; },
+    };
+    const registrations = [];
+    const ctx = {
+      get(name) {
+        if (name === "configForms") return { get(key) { return key === "skill-scout" ? scope : undefined; } };
+        if (name === "locale") return locale;
+        return undefined;
+      },
+      slots: {
+        inject(_name, callback) { return callback(); },
+        register(options, component) {
+          registrations.push({ options, component });
+          return () => {};
+        },
+      },
+    };
+    const plugin = pluginDefinition.factory((name) => {
+      if (name === "react") return React;
+      throw new Error("unexpected module " + name);
+    });
+    plugin.apply(ctx);
+    window.__registrations = registrations;
+    window.__calls = calls;
+    window.__snapshot = () => snapshot;
+    const section = registrations.find((item) => item.options.name === "settings.section");
+    ReactDOM.createRoot(document.getElementById("root")).render(
+      React.createElement(section.component, section.options.inject()),
+    );
+  </script>
+</body>
+</html>

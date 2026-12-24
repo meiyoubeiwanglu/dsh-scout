@@ -1,0 +1,4 @@
+- insert:
+    - id: skill-scout
+      name: "@local/dsh-skill-scout"
+      config: {}

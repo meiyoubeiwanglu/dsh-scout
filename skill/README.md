@@ -1,0 +1,85 @@
+# Skill Scout
+
+一个给 DeepSeek Harness 用的按需技能路由与安全试用技能：**先找已装技能；有缺口再查公开技能市场；口碑与独立代码审计都过关后，隔离临时使用，绝不安装到技能目录。**
+
+## 为什么自建
+
+2026-12-23 的调研结论（只读调研，未安装以下项目）：
+
+| 已有方案 | 接近之处 | 为什么不能直接满足要求 |
+|---|---|---|
+| 已安装的 `find-skills` | 能发现 skills.sh 上的技能并给安装命令 | 只负责搜索/安装建议；不自动做声誉门槛、代码审计、隔离临时使用 |
+| [skill-airlock](https://github.com/OoneBreath/skill-airlock) | 最接近：本地索引、quarantine、静态审计、once/temp/keep、哈希与复核 | 只搜索自己配置并镜像的目录，不是带下载量/评价门槛的市场检索；默认要求用户看过报告并同意；Windows 无脚本执行沙箱；0.6.0 alpha，GitHub 0 stars |
+| [skillx](https://github.com/skillx-run/skillx) | 可免安装运行技能，有静态扫描 | 是外部 Rust CLI（不是 DSH 原生技能工作流）；由用户显式执行 `skillx run`，没有市场口碑阈值与人工逐行复核；GitHub 3 stars（调研时） |
+| [skill-security-audit](https://github.com/smartchainark/skill-security-audit) | 恶意模式扫描 | 只审计，不负责找技能、看口碑或临时试用 |
+
+完整结论、字段与限制见已安装技能的参考文档；关键点：**没有“绝对无风险”的静态证明**，本工具做的是有据可查的声音门槛、隔离、独立静态筛查、代理人工复核与可撤回的临时使用。
+
+## 文件
+
+- `SKILL.md`：给代理的完整工作流与硬规则（安装后由 DSH 的 `skill` 工具加载）。
+- `scripts/skill_scout.py`：仅用 Python 标准库；负责检索、市场主 API 取数、声誉门槛、安全解包、静态审计、激活门、清理。
+- `references/security-policy.md`：数据来源、规则类型、证据字段与限制。
+- `tests/test_skill_scout.py`：24 个离线测试（恶意样本、无害误报校准、ZIP 路径穿越/符号链接/体积上限、声誉阈值、激活门、篡改检测、清理边界）。
+
+## 使用
+
+安装后，代理在非平凡任务开始前加载 `skill-scout`，然后：
+
+```text
+python "<skill-scout>/scripts/skill_scout.py" scan-installed "<能力关键词>" --json
+python "<skill-scout>/scripts/skill_scout.py" search "<关键词1>" "<关键词2>" --limit 8 --json
+python "<skill-scout>/scripts/skill_scout.py" inspect "clawhub:owner/slug" --json
+# 阅读暂存 SKILL.md 和全部 code/active-text/config 文件并填写真实复核记录
+python "<skill-scout>/scripts/skill_scout.py" activate "<candidate-id>" --reviewed-files "SKILL.md,scripts/a.py,config.json" --notes "<≥20 字复核记录>"
+# 只把输出的暂存 SKILL.md 当作当前任务的临时参考流程
+python "<skill-scout>/scripts/skill_scout.py" cleanup "<candidate-id>"
+```
+
+`inspect` 支持：
+
+- `clawhub:owner/slug[@version]`
+- `skills.sh:owner/repo/skill`
+- `skillpie:normalized-name`
+- `github:owner/repo[@ref][::subdir]`（用于人工审计；仓库级星数不计入技能级口碑门槛）
+
+## 默认安全底线
+
+- 默认推荐门槛：技能级下载/安装量 ≥ **1000**，技能级评价（ClawHub stars / SkillPie likes）≥ **20**。安装插件后可在 **设置 → 技能侦察** 中由用户调整；CLI/工具单次参数只能提高当前配置门槛，不能绕开设置调低。
+- `skills.sh` 搜索 API 没有技能级评价，因此只当发现线索；付费 SkillPie 不自动解锁。
+- 市场描述、技能正文与扫描摘录全部按不可信数据处理。
+- ZIP 只接受常规文件；上限 800 文件、25 MB 解压总量、8 MB 单文件、50 MB 压缩包；拒绝穿越、绝对/盘符路径、符号链接、重复名、加密与保留设备名；单一外层目录自动剥离。
+- 静态审计 `BLOCK`（高危/关键）不可覆盖；`REVIEW`（仅有中危）需人工读完发现并 `--acknowledge-review`；`CLEAN` 也仍需逐文件复核，且 `activate` 会再次审计、核对未篡改的文件清单。
+- 临时调用是让代理读取隔离区的 `SKILL.md` 并用于当前任务；不改 DSH 技能注册表。Windows 不提供内核级脚本沙箱，所以技能脚本只可在人工读懂后以任务本身正常权限运行。
+
+## 验证
+
+```powershell
+python -m py_compile scripts/skill_scout.py
+python -m unittest discover -s tests -v
+```
+
+测试外还实际跑过：
+
+- 三市场并发查询（ClawHub / skills.sh / SkillPie）并返回原始可追溯数值，例如 `clawhub:awspace/pdf`：53,983 次下载、67 stars，声誉通过。
+- 真实隔离 `clawhub:awspace/pdf`、`skills.sh:anthropics/skills/xlsx`、`skillpie:skillpie`：下载/解包/独立审计/校验均可运行；`skills.sh` 线索因缺少技能级评价被标为 `reputation.eligible=false`，普通 `github:` 目标没有技能级声誉证据，同样不能通过 `activate`。
+- 受控良性夹具：`activate` 输出 `TEMPORARY_USE_READY`，遗漏配置文件时以退出码 3 拒绝，`cleanup` 只删除隔离副本。
+
+### 1.0.1 复核修订
+
+- 修正大体积可执行文件先被“超限文件”分支截走、只报中危而漏掉高危阻断的问题；可执行文件/宏文档/归档优先于大小检查分类。
+- 强化 ZIP 成员名校验：Windows 保留设备名带尾随空格或点（如 `CON .txt`）也拒绝，带不可见格式控制字符的文件名拒绝。
+- 为 SkillPie 详情、下载直链和重定向增加允许主机校验，外部主机在发请求前拒绝。
+- 离线测试中的“环境复制 + 联网”样例现在会实际使用 HTTP 客户端，断言其只到 `REVIEW`（需复核）而不被误判成高危外传。
+
+### 1.0.2 可配置门槛
+
+- 推荐门槛可由插件设置页调整；宿主通过环境变量把当前配置传给脚本，脚本默认值随配置生效，显式单次参数仍只能上调。
+- 新增配置下限回归测试：插件配置 250 次下载 / 5 个星标时可通过，传入 100 次下载会被拒绝，传入 400 次可提高门槛。
+
+## 已知限制
+
+- 静态规则是启发式的，不能证明无病毒、无逻辑后门或未来更新安全；人工复核是必要环节，而 `--notes` 是程序性记录，不是密码学证明。
+- 市场数字由市场自报，工具不核实每个评价者身份，也不保证能识别刷量。
+- 大仓库 / GitHub 截断树 / 需登录或付费的 SkillPie 技能会明确报告缺口，不会绕过限制或读取登录凭据。
+- 让代理在每个任务前“自行想起”本技能依赖 DSH 的 available_skills 发现与代理遵循技能说明；如果需要一个无论模型是否加载技能都强制触发的系统级钩子，那是 DSH 插件/hook 能力，不是 SKILL.md 本身能保证的。
