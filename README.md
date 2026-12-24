@@ -1,2 +1,61 @@
-# dsh-skill-scout
-技能
+# Skill Scout
+
+用于 DeepSeek Harness（DSH）的按需技能路由与安全试用插件/技能：**先查已安装技能，再检索公开技能市场；口碑与独立代码审计通过后，只在隔离区临时使用，不安装到技能目录。**
+
+## 仓库内容
+
+| 路径 | 说明 |
+| --- | --- |
+| `plugin/` | DSH 插件 `@local/dsh-skill-scout` 1.1.1：运行时技能、`skill_scout` 原生工具、路由提示、设置页与测试 |
+| `skill/` | 技能 1.0.2 独立源码：`SKILL.md`、Python 标准库审计工具、安全策略与测试 |
+| `dist/` | 当前发布包：`dsh-skill-scout-1.1.1.zip`、`skill-scout-1.0.2.zip` |
+
+更详细的说明：
+
+- [插件说明](plugin/README.md)
+- [技能说明](skill/README.md)
+- [安全策略与限制](skill/references/security-policy.md)
+
+## 功能
+
+- **已装优先**：先读取 DSH 当前技能目录；`scan-installed` 补充扫描用户级技能目录。
+- **公开市场检索**：查询 ClawHub、skills.sh、SkillPie 公共 API；默认推荐门槛为下载/安装量 ≥ 1000、技能级星标/点赞 ≥ 20。
+- **设置界面**：DSH **设置 → 技能侦察（Skill Scout）** 可调整推荐下载量与星标/点赞门槛；**版本号始终显示**。
+- **门槛联动**：保存后插件重载，工具参数 schema、系统提示与 Python 进程环境变量同步使用新门槛；单次工具调用只能提高当前门槛。
+- **隔离与审计**：安全解包、哈希校验、路径/符号链接/体积限制、静态规则检测、人工复核门与单任务临时激活；任务结束清理隔离副本。
+- **不自动安装第三方技能**：候选只进入 `~/.dsh/skill-scout/quarantine`，不写入技能目录、不自动执行下载代码。
+
+## 安装（本地插件目录）
+
+在 DSH 中用插件管理器安装 `@local/dsh-skill-scout` 的本地目录 `plugin/`（绝对路径），或通过 **Plugins → Add plugin** 选择 `plugin` 目录。安装依赖需要能解析 `@deepseek-ai/schemastery` 与 Python 3。
+
+## 设置
+
+打开 **设置 → 技能侦察（Skill Scout）**：
+
+- 推荐下载量：100–10,000,000，默认 1,000。
+- 推荐星标 / 点赞：0–1,000,000，默认 20；设为 0 表示只按下载量判断。
+- 版本号：固定在页面版本牌和工具结果中显示，不提供隐藏开关。
+
+## 测试
+
+```bash
+cd plugin
+node --test tests/plugin.test.mjs
+
+cd ../skill
+python -m unittest discover -s tests
+```
+
+插件侧 11 项测试，技能侧 24 项测试。插件测试还包含本地 UI harness（`plugin/tests/ui-harness.html`）与真实 React 渲染截图。
+
+## 安全边界
+
+- 静态规则是启发式的，`CLEAN`（未命中已知规则）不等于绝对安全；人工复核仍必需。
+- 市场数据由市场自报，不能保证识别刷量。
+- Windows 上没有内核级脚本沙箱；第三方技能附带脚本仅在人工读懂后按任务正常权限运行。
+- 工具搜索词会发送给公开市场，禁止放入密钥、客户信息或私有代码。
+
+## 许可与来源
+
+本项目为自建实现，调研时参考了公开项目的功能定位（见技能 README），未复制其代码。
