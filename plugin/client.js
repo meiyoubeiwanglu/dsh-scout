@@ -4,8 +4,9 @@ window.__ModuleLoader__.load({
     const React = require("react");
     const h = React.createElement;
 
-    const PLUGIN_VERSION = "1.1.1";
+    const PLUGIN_VERSION = "1.2.0";
     const SECTION_ID = "skill-scout";
+    const TURN_SKILLS_CHANNEL = "/dsh-skill-scout/turn-skills";
     const RECOMMENDED = Object.freeze({ minDownloads: 1000, minStars: 20 });
     const LIMITS = Object.freeze({
       minDownloads: { min: 100, max: 10_000_000 },
@@ -55,6 +56,10 @@ window.__ModuleLoader__.load({
         invalid: "请输入 {min}–{max} 的整数",
         invalidFix: "请先修正标红的字段再保存。",
         footerNote: "保存后插件会重新载入配置；已隔离候选和已安装技能不会被改动。",
+        tailLabel: "临时技能",
+        tailActive: "使用中",
+        tailCleaned: "已清理",
+        tailAria: "本回合临时调用的市场技能",
       },
       en: {
         sectionTitle: "Skill Scout",
@@ -93,6 +98,10 @@ window.__ModuleLoader__.load({
         invalid: "Enter a whole number from {min} to {max}",
         invalidFix: "Fix the highlighted fields before saving.",
         footerNote: "Saving reloads the plugin configuration; quarantined candidates and installed skills are untouched.",
+        tailLabel: "Temporary skills",
+        tailActive: "in use",
+        tailCleaned: "cleaned",
+        tailAria: "Marketplace skills temporarily used in this turn",
       },
     };
 
@@ -376,6 +385,96 @@ window.__ModuleLoader__.load({
         .dsc-button-primary { flex-basis: 100%; }
       }
     `;
+
+    const TURN_TAIL_CSS = `
+      .dsc-tt-root {
+        min-width: 0;
+        max-width: 100%;
+        height: 24px;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        margin: 2px 0;
+        padding: 0 6px;
+        color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary, inherit));
+        font-size: 12px;
+        line-height: 18px;
+      }
+      .dsc-tt-mark { flex: none; display: inline-flex; }
+      .dsc-tt-label { flex: none; font-weight: 500; }
+      .dsc-tt-items { display: inline-flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; }
+      .dsc-tt-item {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        min-width: 0;
+        max-width: 260px;
+        padding: 0 6px;
+        border-radius: var(--dsw-radius-sm, 4px);
+        color: var(--dsw-alias-label-secondary, inherit);
+        font-size: 12px;
+        line-height: 20px;
+        white-space: nowrap;
+      }
+      .dsc-tt-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .dsc-tt-state { flex: none; font-size: 11px; color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary, inherit)); }
+      .dsc-tt-item[data-status="active"] .dsc-tt-state { color: var(--dsw-alias-state-success-primary, var(--dsw-alias-label-secondary, inherit)); }
+    `;
+
+    function TemporarySkillsTail(props) {
+      const connection = props?.connection;
+      const sessionId = typeof props?.sessionId === "string" ? props.sessionId : "";
+      const turnNumber = typeof props?.turn?.turn === "number" ? props.turn.turn : undefined;
+      const closed = props?.turn?.status === "closed";
+      const seq = props?.seq;
+      const lang = useLanguage(props?.locale);
+      const dictionary = COPY[lang] || COPY.en;
+      const [skills, setSkills] = React.useState([]);
+
+      React.useEffect(() => {
+        if (!closed || !sessionId || turnNumber === undefined || typeof connection?.rpc?.call !== "function") {
+          setSkills([]);
+          return undefined;
+        }
+        let cancelled = false;
+        Promise.resolve()
+          .then(() => connection.rpc.call(TURN_SKILLS_CHANNEL, "turn-skills", { sessionId }))
+          .then((response) => {
+            if (cancelled) return;
+            const turns = response?.ok === true && Array.isArray(response.turns) ? response.turns : [];
+            const entry = turns.find((item) => Number(item?.turn) === turnNumber);
+            const rows = Array.isArray(entry?.skills) ? entry.skills : [];
+            setSkills(rows.filter((item) => item && typeof item.candidate_id === "string" && typeof item.name === "string"));
+          })
+          .catch(() => {
+            if (!cancelled) setSkills([]);
+          });
+        return () => { cancelled = true; };
+      }, [closed, connection, sessionId, turnNumber, seq]);
+
+      if (!closed || skills.length === 0) return null;
+      return h("div", { className: "dsc-tt-root", role: "group", "aria-label": dictionary.tailAria, "data-plugin": "skill-scout" },
+        h("style", null, TURN_TAIL_CSS),
+        h("span", { className: "dsc-tt-mark", "aria-hidden": "true" }, mark(14)),
+        h("span", { className: "dsc-tt-label" }, dictionary.tailLabel),
+        h("span", { className: "dsc-tt-items" },
+          skills.map((skill) => {
+            const active = skill.status !== "cleaned";
+            const stateText = active ? dictionary.tailActive : dictionary.tailCleaned;
+            return h("span", {
+              key: skill.candidate_id,
+              className: "dsc-tt-item",
+              "data-status": active ? "active" : "cleaned",
+              title: `${skill.name} · ${skill.target || skill.candidate_id} · ${stateText}`,
+              "aria-label": `${dictionary.tailLabel}: ${skill.name} (${stateText})`,
+            },
+              h("span", { className: "dsc-tt-name" }, skill.name),
+              h("span", { className: "dsc-tt-state" }, stateText),
+            );
+          }),
+        ),
+      );
+    }
 
     function isChineseLocale(value) {
       return String(value || "").toLowerCase().startsWith("zh");
@@ -757,9 +856,10 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ["slots"],
+      inject: ["slots", "connection"],
       apply(ctx) {
         const locale = typeof ctx.get === "function" ? ctx.get("locale") : undefined;
+        const connection = ctx.connection ?? (typeof ctx.get === "function" ? ctx.get("connection") : undefined);
         const scope = resolveScope(ctx);
         const title = () => {
           const lang = currentLanguage(locale);
@@ -778,6 +878,20 @@ window.__ModuleLoader__.load({
           order: 250,
           inject: () => ({}),
         }, SettingsIcon), "dsh-skill-scout: settings section icon");
+        ctx.slots.inject("conversation.chat.turnTail", () => ctx.slots.register({
+          name: "conversation.chat.turnTail",
+          id: "skill-scout/temporary-skills",
+          order: 110,
+          label: () => (COPY[currentLanguage(locale)] || COPY.en).tailLabel,
+          inject: (owner) => {
+            const sessionId = typeof owner === "string" ? owner : owner?.sessionId;
+            return {
+              ...(typeof sessionId === "string" && sessionId ? { sessionId } : {}),
+              connection,
+              locale,
+            };
+          },
+        }, TemporarySkillsTail), "dsh-skill-scout: temporary skills turn tail");
       },
     };
   },

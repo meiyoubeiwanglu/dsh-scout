@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 
-VERSION = "1.0.2"
+VERSION = "1.0.3"
 SCHEMA_VERSION = 1
 USER_AGENT = f"skill-scout/{VERSION} (local skill safety helper)"
 DEFAULT_TIMEOUT = 25
@@ -1935,6 +1935,7 @@ def activate_candidate(
         "status": "active_temp",
         "scope": "single task only; never registered as an installed skill",
         "candidate_id": candidate_id,
+        "skill_name": sanitize_text((report.get("skill") or {}).get("name") or candidate_id, 100),
         "target": report.get("target"),
         "activated_at": utc_now(),
         "staged_path": str(skill_dir.resolve()),

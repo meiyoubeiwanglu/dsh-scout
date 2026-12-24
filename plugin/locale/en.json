@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Skill Scout",
-    "description": "Routes non-trivial tasks to installed skills first, then to audited marketplace skills. Adds the skill-scout runtime skill, skill_scout tool, and a Settings → Skill Scout page showing the plugin version and adjusting recommendation floors (downloads and stars/likes), with quarantine, static audit, manual-review gate, one-task temporary activation, and cleanup. Search keywords are sent to ClawHub, skills.sh, and SkillPie. The plugin never installs market skills or automatically executes their code; heuristic checks are not a safety guarantee."
+    "description": "Routes non-trivial tasks to installed skills first, then to audited marketplace skills. Adds the skill-scout runtime skill, skill_scout tool, and a Settings → Skill Scout page showing the plugin version and adjusting recommendation floors (downloads and stars/likes), plus a turn-tail bar showing temporarily used marketplace skills and their cleanup state. Includes quarantine, static audit, manual-review gate, one-task temporary activation, and cleanup. Search keywords are sent to ClawHub, skills.sh, and SkillPie. The plugin never installs market skills or automatically executes their code; heuristic checks are not a safety guarantee."
   }
 }

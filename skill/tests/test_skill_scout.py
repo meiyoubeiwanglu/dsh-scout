@@ -365,6 +365,7 @@ class ActivationAndInventoryTests(unittest.TestCase):
                     "Read both files; the script only prints a literal table. No IO or network.",
                 )
                 self.assertEqual(ok["status"], "active_temp")
+                self.assertEqual(ok["skill_name"], "clean-helper")
                 self.assertTrue((state / "quarantine" / cid / "activation.json").exists())
 
                 # A changed script invalidates the reviewed hashes.

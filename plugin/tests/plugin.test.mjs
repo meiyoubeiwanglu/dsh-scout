@@ -10,14 +10,18 @@ import {
   DEFAULT_SETTINGS,
   PLUGIN_VERSION,
   SETTINGS_LIMITS,
+  TURN_SKILLS_CHANNEL,
   ToolValidationError,
   apply,
   buildPythonArgs,
+  currentTurnForExec,
   formatToolResult,
   makeRoutingGuidance,
   makeToolParameters,
   normalizeConfig,
   parseSkillDescription,
+  readTurnSkills,
+  recordTurnSkillOutcome,
   stripFrontmatter,
   validateToolArgs,
 } from "../index.js";
@@ -28,12 +32,21 @@ function makeFakeCtx() {
   const registeredTools = new Map();
   const registeredSkills = new Map();
   const sections = new Map();
+  const rpcHandlers = new Map();
   const effects = [];
   const ctx = {
     registeredTools,
     registeredSkills,
     sections,
+    rpcHandlers,
     effects,
+    connection: {
+      rpc: {
+        handle(channel, handler) {
+          rpcHandlers.set(channel, handler);
+        },
+      },
+    },
     tools: {
       register(definition) {
         assert.equal(registeredTools.has(definition.name), false, "duplicate tool registration");
@@ -88,6 +101,7 @@ test("apply registers runtime skill, native tool, and routing guidance", () => {
   assert.equal(tool.parameters.properties.min_downloads.minimum, 1000);
   assert.equal(tool.parameters.properties.min_endorsements.minimum, 20);
   assert.match(ctx.sections.get("skill-scout-routing").text, /installed skills already cover/);
+  assert.equal(typeof ctx.rpcHandlers.get(TURN_SKILLS_CHANNEL), "function");
 });
 
 test("frontmatter parsing produces clean runtime skill content", () => {
@@ -263,7 +277,7 @@ test("client module registers paired settings section and icon without side effe
       assert.equal(id, "react");
       return fakeReact;
     });
-    assert.deepEqual(plugin.inject, ["slots"]);
+    assert.deepEqual(plugin.inject, ["slots", "connection"]);
     const registrations = [];
     let disposeCount = 0;
     const fakeLocale = {
@@ -272,7 +286,9 @@ test("client module registers paired settings section and icon without side effe
     };
     const fakeScope = { getSnapshot: () => ({ value: {}, writable: true }), subscribe: () => () => {}, set: async () => true };
     const fakeForms = { get: (key) => (key === "skill-scout" ? fakeScope : undefined) };
+    const fakeConnection = { rpc: { call: async () => ({ ok: true, turns: [] }) } };
     const ctx = {
+      connection: fakeConnection,
       get(key) {
         if (key === "locale") return fakeLocale;
         if (key === "configForms") return fakeForms;
@@ -287,7 +303,10 @@ test("client module registers paired settings section and icon without side effe
       },
     };
     plugin.apply(ctx);
-    assert.deepEqual(registrations.map((item) => item.options.name).sort(), ["settings.section", "settings.section.icon"]);
+    assert.deepEqual(
+      registrations.map((item) => item.options.name).sort(),
+      ["conversation.chat.turnTail", "settings.section", "settings.section.icon"],
+    );
     const section = registrations.find((item) => item.options.name === "settings.section");
     assert.equal(section.options.id, "skill-scout");
     assert.equal(section.options.order, 250);
@@ -295,8 +314,85 @@ test("client module registers paired settings section and icon without side effe
     assert.equal(section.options.inject().scope, fakeScope);
     assert.equal(typeof section.component, "function");
     assert.equal(typeof registrations.find((item) => item.options.name === "settings.section.icon").component, "function");
+    const tail = registrations.find((item) => item.options.name === "conversation.chat.turnTail");
+    assert.equal(tail.options.id, "skill-scout/temporary-skills");
+    assert.equal(tail.options.order, 110);
+    assert.equal(tail.options.label(), "临时技能");
+    assert.equal(typeof tail.component, "function");
+    const tailProps = tail.options.inject("session-demo");
+    assert.equal(tailProps.sessionId, "session-demo");
+    assert.equal(tailProps.connection, fakeConnection);
+    assert.equal(tailProps.locale, fakeLocale);
   } finally {
     delete globalThis.window;
+  }
+});
+
+test("temporary skill usage is grouped by session and turn, then marked cleaned", () => {
+  const state = mkdtempSync(join(tmpdir(), "skill-scout-activity-"));
+  const previous = process.env.SKILL_SCOUT_HOME;
+  process.env.SKILL_SCOUT_HOME = state;
+  try {
+    const events = [
+      { type: "tool/call", data: { turn: 7, name: "skill_scout" } },
+      { type: "tool/call", data: { turn: 8, name: "skill_scout" } },
+    ];
+    const exec = { agent: { id: "session-demo", session: { snapshotEvents: () => events } } };
+    assert.equal(currentTurnForExec(exec), 8);
+    assert.equal(currentTurnForExec({}), undefined);
+
+    const first = {
+      status: "active_temp",
+      candidate_id: "clawhub-owner-pdf-1-abcd1234",
+      skill_name: "pdf",
+      target: "clawhub:owner/pdf@1",
+      activated_at: "2026-12-24T04:00:00Z",
+    };
+    const second = {
+      status: "active_temp",
+      candidate_id: "clawhub-owner-xlsx-1-efgh5678",
+      skill_name: "xlsx",
+      target: "clawhub:owner/xlsx@1",
+      activated_at: "2026-12-24T04:01:00Z",
+    };
+    const ok = (value) => ({ exitCode: 0, stdout: JSON.stringify(value), stderr: "" });
+    assert.equal(recordTurnSkillOutcome(exec, { command: "activate", candidate_id: first.candidate_id }, ok(first)), true);
+    assert.equal(recordTurnSkillOutcome(exec, { command: "activate", candidate_id: second.candidate_id }, ok(second)), true);
+    assert.equal(recordTurnSkillOutcome(exec, { command: "activate", candidate_id: first.candidate_id }, ok({ ...first, skill_name: "PDF" })), true);
+    assert.equal(recordTurnSkillOutcome(exec, { command: "activate" }, { exitCode: 3, stdout: "", stderr: "GATE_REJECTED" }), false);
+    assert.equal(recordTurnSkillOutcome(exec, { command: "activate" }, ok({ status: "active_temp" })), false);
+
+    const rows = readTurnSkills("session-demo");
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].turn, 8);
+    assert.deepEqual(rows[0].skills.map((row) => row.name), ["PDF", "xlsx"]);
+    assert.ok(rows[0].skills.every((row) => row.status === "active"));
+    assert.deepEqual(readTurnSkills("session-other"), []);
+    assert.deepEqual(readTurnSkills(""), []);
+
+    const ctx = makeFakeCtx();
+    apply(ctx);
+    const handler = ctx.rpcHandlers.get(TURN_SKILLS_CHANNEL);
+    assert.deepEqual(handler("turn-skills", { sessionId: "session-demo" }), { ok: true, turns: rows });
+    assert.equal(handler("unknown", {}).ok, false);
+
+    assert.equal(recordTurnSkillOutcome(exec, { command: "cleanup", candidate_id: first.candidate_id }, ok({ removed: true })), true);
+    const afterOne = readTurnSkills("session-demo")[0].skills;
+    assert.equal(afterOne.find((row) => row.candidate_id === first.candidate_id).status, "cleaned");
+    assert.equal(afterOne.find((row) => row.candidate_id === second.candidate_id).status, "active");
+
+    events[0].data.turn = 9;
+    events.length = 1;
+    const third = { ...first, candidate_id: "clawhub-owner-docx-1-ijkl9012", skill_name: "docx" };
+    assert.equal(recordTurnSkillOutcome(exec, { command: "activate" }, ok(third)), true);
+    assert.equal(recordTurnSkillOutcome(exec, { command: "cleanup", all: true }, ok({ removed: 1 })), true);
+    const all = readTurnSkills("session-demo");
+    assert.deepEqual(all.map((entry) => entry.turn), [8, 9]);
+    assert.ok(all.flatMap((entry) => entry.skills).every((row) => row.status === "cleaned"));
+  } finally {
+    if (previous === undefined) delete process.env.SKILL_SCOUT_HOME;
+    else process.env.SKILL_SCOUT_HOME = previous;
+    rmSync(state, { recursive: true, force: true });
   }
 });
 
@@ -334,6 +430,9 @@ test("manifest, locales, icon, and bundled files are complete and self-contained
   assert.match(clientSource, new RegExp(`const PLUGIN_VERSION = "${PLUGIN_VERSION.replaceAll(".", "\\.")}"`));
   assert.match(clientSource, /settings\.section/);
   assert.match(clientSource, /settings\.section\.icon/);
+  assert.match(clientSource, /conversation\.chat\.turnTail/);
+  assert.match(clientSource, /skill-scout\/temporary-skills/);
+  assert.match(clientSource, /TURN_SKILLS_CHANNEL/);
   assert.match(clientSource, /prefers-reduced-motion/);
   assert.match(clientSource, /\.dsc-button-primary\s*\{[^}]*color: var\(--dsw-alias-label-primary/);
   assert.match(clientSource, /box-shadow: inset 0 -3px 0 0 var\(--dsw-alias-brand-primary/);
@@ -343,4 +442,6 @@ test("manifest, locales, icon, and bundled files are complete and self-contained
   assert.equal(clientSource.includes("role: \"switch\""), false);
   const indexSource = readFileSync(join(ROOT, "index.js"), "utf8");
   assert.equal(indexSource.includes("showVersion"), false);
+  assert.match(indexSource, /TURN_SKILLS_CHANNEL/);
+  assert.match(indexSource, /recordTurnSkillOutcome/);
 });

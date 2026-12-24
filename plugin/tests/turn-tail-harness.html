@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Skill Scout Turn Tail Harness</title>
+  <style>
+    :root {
+      --dsw-alias-bg-base: transparent;
+      --dsw-alias-bg-layer-1: rgba(30, 40, 50, .86);
+      --dsw-alias-bg-layer-2: rgba(40, 52, 64, .82);
+      --dsw-alias-border-l1: #465160;
+      --dsw-alias-border-l2: #5f6c7c;
+      --dsw-alias-brand-primary: #66e1ec;
+      --dsw-alias-label-primary: #f2f7fb;
+      --dsw-alias-label-secondary: #c0cbd5;
+      --dsw-alias-label-tertiary: #8e9eac;
+      --dsw-alias-label-inverse: #0a141a;
+      --dsw-alias-state-success-primary: #7be0b4;
+      --dsw-alias-state-warn-primary: #f0c36d;
+      --dsw-alias-state-error-primary: #ff9a9a;
+      --dsw-alias-interactive-bg-hover: rgba(255, 255, 255, .08);
+      --dsw-radius-sm: 4px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      padding: 30px;
+      background: #1b2530;
+      color: var(--dsw-alias-label-primary);
+      font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif;
+    }
+    #root { max-width: 760px; margin: 0 auto; }
+    .harness-card {
+      border: 1px solid var(--dsw-alias-border-l1);
+      border-radius: 14px;
+      background: var(--dsw-alias-bg-layer-1);
+      padding: 18px 0 10px;
+      box-shadow: 0 18px 50px rgba(0, 0, 0, .22);
+    }
+    .harness-message { padding: 0 18px 12px; color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 1.6; }
+    .harness-existing {
+      min-width: 0; max-width: 100%; height: 24px; color: var(--dsw-alias-label-tertiary);
+      align-items: center; gap: 6px; margin: 2px 0; padding: 0 6px; font-size: 12px; line-height: 18px; display: flex;
+    }
+    .harness-existing .item { color: var(--dsw-alias-label-secondary); padding: 0 6px; line-height: 20px; font-size: 12px; }
+    .harness-caption { margin: 18px 18px 0; padding-top: 12px; border-top: 1px solid var(--dsw-alias-border-l1); color: var(--dsw-alias-label-tertiary); font-size: 11px; line-height: 1.6; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script src="/vendor/react.development.js"></script>
+  <script src="/vendor/react-dom.development.js"></script>
+  <script>
+    let pluginDefinition;
+    window.__ModuleLoader__ = { load(definition) { pluginDefinition = definition; } };
+  </script>
+  <script src="/client.js"></script>
+  <script>
+    const locale = {
+      getSnapshot() { return { active: "zh-CN" }; },
+      subscribe() { return () => {}; },
+    };
+    const turns = [{
+      turn: 14,
+      skills: [
+        { candidate_id: "clawhub-owner-pdf-1-abcd1234", name: "pdf", target: "clawhub:owner/pdf@1", status: "active" },
+        { candidate_id: "clawhub-owner-xlsx-1-efgh5678", name: "xlsx-helper", target: "clawhub:owner/xlsx-helper@1", status: "cleaned" },
+      ],
+    }];
+    window.__rpcCalls = [];
+    const connection = {
+      rpc: {
+        async call(channel, endpoint, payload) {
+          window.__rpcCalls.push({ channel, endpoint, payload });
+          return { ok: true, turns };
+        },
+      },
+    };
+    const registrations = [];
+    const ctx = {
+      connection,
+      get(name) {
+        if (name === "locale") return locale;
+        if (name === "connection") return connection;
+        return undefined;
+      },
+      slots: {
+        inject(_name, callback) { return callback(); },
+        register(options, component) {
+          registrations.push({ options, component });
+          return () => {};
+        },
+      },
+    };
+    const plugin = pluginDefinition.factory((name) => {
+      if (name === "react") return React;
+      throw new Error("unexpected module " + name);
+    });
+    plugin.apply(ctx);
+    window.__rpcCalls = window.__rpcCalls;
+    window.__registrations = registrations;
+    const tail = registrations.find((item) => item.options.name === "conversation.chat.turnTail");
+    const existing = React.createElement("div", { className: "harness-existing" },
+      React.createElement("span", { "aria-hidden": "true" }, "◈"),
+      React.createElement("span", { style: { fontWeight: 500 } }, "本回合技能"),
+      React.createElement("span", { className: "item" }, "delivery-no-pseudoblock"),
+    );
+    const temp = React.createElement(tail.component, {
+      ...tail.options.inject("session-demo"),
+      turn: { turn: 14, status: "closed" },
+      seq: 12,
+      openFile() {},
+    });
+    ReactDOM.createRoot(document.getElementById("root")).render(
+      React.createElement("div", { className: "harness-card" },
+        React.createElement("div", { className: "harness-message" }, "已完成本回合任务。"),
+        existing,
+        temp,
+        React.createElement("div", { className: "harness-caption" }, "示意：上方为 dsh-mnemon 的「本回合技能」，下方为 Skill Scout 新增的「临时技能」。"),
+      ),
+    );
+  </script>
+</body>
+</html>

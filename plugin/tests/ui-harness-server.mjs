@@ -11,6 +11,7 @@ const profileModules = process.env.DSH_PROFILE_DIR
 
 const routes = new Map([
   ["/", join(here, "ui-harness.html")],
+  ["/turn-tail", join(here, "turn-tail-harness.html")],
   ["/client.js", join(root, "client.js")],
   ["/vendor/react.development.js", join(profileModules, "react", "umd", "react.development.js")],
   ["/vendor/react-dom.development.js", join(profileModules, "react-dom", "umd", "react-dom.development.js")],
