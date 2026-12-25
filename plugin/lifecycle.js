@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 
 export const TURN_SKILLS_FILE = "turn-skills.json";
@@ -120,12 +120,59 @@ export function quarantineRootFor(root) {
   return join(root, "quarantine");
 }
 
-export function loadTurnActivity(root) {
+const MAX_ACTIVITY_FILE_BYTES = 32 * 1024 * 1024;
+
+function emptyTurnActivity() {
+  return { version: 2, sessions: Object.create(null) };
+}
+
+// A ledger that cannot be read or parsed is preserved on disk under a
+// timestamped name so the original evidence survives; callers still receive an
+// empty ledger and keep their existing behaviour.
+function quarantineCorruptActivity(file) {
   try {
-    return normalizeTurnActivity(JSON.parse(readFileSync(activityFile(root), "utf8")));
+    if (existsSync(file)) renameSync(file, `${file}.corrupt-${Date.now()}`);
   } catch {
-    return { version: 2, sessions: Object.create(null) };
+    // A rename can fail while the file is locked; a copy still preserves the
+    // original evidence even when the path itself cannot be moved away.
+    try {
+      if (existsSync(file)) copyFileSync(file, `${file}.corrupt-${Date.now()}`);
+    } catch {}
   }
+  return emptyTurnActivity();
+}
+
+/**
+ * Same as loadTurnActivity, but also reports whether the ledger on disk was
+ * unreadable and had to be quarantined. Callers that must not act on a ledger
+ * they could not read (busy-session pruning, cleanup planning) check `corrupt`.
+ */
+export function loadTurnActivityState(root) {
+  const file = activityFile(root);
+  let stat;
+  try {
+    stat = statSync(file);
+  } catch {
+    // Missing file, or a transient/permission error: nothing to preserve.
+    return { data: emptyTurnActivity(), corrupt: false };
+  }
+  if (!stat.isFile() || stat.size > MAX_ACTIVITY_FILE_BYTES) return { data: quarantineCorruptActivity(file), corrupt: true };
+  let raw;
+  try {
+    raw = readFileSync(file, "utf8");
+  } catch {
+    // A read failure is not proof of corruption; never rename the ledger here.
+    return { data: emptyTurnActivity(), corrupt: false };
+  }
+  try {
+    return { data: normalizeTurnActivity(JSON.parse(raw)), corrupt: false };
+  } catch {
+    return { data: quarantineCorruptActivity(file), corrupt: true };
+  }
+}
+
+export function loadTurnActivity(root) {
+  return loadTurnActivityState(root).data;
 }
 
 function hasActive(rows) {
@@ -164,7 +211,7 @@ export function saveTurnActivity(root, data) {
   const file = activityFile(root);
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   const temp = `${file}.${process.pid}.tmp`;
-  writeFileSync(temp, `${JSON.stringify(pruneTurnActivity(normalizeTurnActivity(data)), null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+  writeFileSync(temp, `${JSON.stringify(pruneTurnActivity(normalizeTurnActivity(data)))}\n`, { encoding: "utf8", mode: 0o600 });
   renameSync(temp, file);
 }
 
@@ -181,7 +228,17 @@ function activationMatches(quarantineRoot, row) {
 }
 
 export function reconcileTurnActivity(data, quarantineRoot) {
-  if (!existsSync(quarantineRoot)) return data;
+  reconcileTurnActivityChanged(data, quarantineRoot);
+  return data;
+}
+
+/**
+ * Same reconciliation as reconcileTurnActivity, but reports whether any row
+ * was actually rewritten so callers can skip a redundant full save.
+ */
+export function reconcileTurnActivityChanged(data, quarantineRoot) {
+  if (!existsSync(quarantineRoot)) return false;
+  let changed = false;
   for (const entry of Object.values(data.sessions)) {
     for (const rows of Object.values(entry.turns)) {
       for (const row of rows) {
@@ -190,11 +247,12 @@ export function reconcileTurnActivity(data, quarantineRoot) {
           row.status = "cleaned";
           row.cleaned_at = row.cleaned_at || new Date().toISOString();
           row.cleanup_reason = "reconciled";
+          changed = true;
         }
       }
     }
   }
-  return data;
+  return changed;
 }
 
 export function readTurnSkillsFrom(data, sessionId, requestedTurn = undefined) {
@@ -299,6 +357,26 @@ export function markAllCleaned(data, reason = "manual", nowMs = Date.now()) {
   for (const entry of Object.values(data.sessions)) {
     for (const list of Object.values(entry.turns)) rows.push(...list);
   }
+  return markRowsCleaned(rows, reason, nowMs);
+}
+
+/**
+ * Session-scoped cleanup marking: only the rows owned by sessionId are marked,
+ * so a manual cleanup can never retire another session's active reference.
+ */
+export function markSessionCandidateCleaned(data, sessionId, candidateId, reason = "manual", nowMs = Date.now()) {
+  if (typeof sessionId !== "string" || !Object.hasOwn(data.sessions, sessionId)) return false;
+  const rows = [];
+  for (const list of Object.values(data.sessions[sessionId].turns)) {
+    for (const row of list) if (row.candidate_id === candidateId) rows.push(row);
+  }
+  return markRowsCleaned(rows, reason, nowMs);
+}
+
+export function markSessionAllCleaned(data, sessionId, reason = "manual", nowMs = Date.now()) {
+  if (typeof sessionId !== "string" || !Object.hasOwn(data.sessions, sessionId)) return false;
+  const rows = [];
+  for (const list of Object.values(data.sessions[sessionId].turns)) rows.push(...list);
   return markRowsCleaned(rows, reason, nowMs);
 }
 
@@ -429,7 +507,10 @@ export function expireActivityRows(data, { nowMs = Date.now(), settings = LIFECY
   }
   if (targets.length === 0) return { changed: false, removed: [], kept: [], expired: 0 };
   const result = applyCleanup(data, targets, "ttl-expired", nowMs, quarantineRoot);
-  return { ...result, expired: targets.length };
+  const expired = Array.isArray(result.removed)
+    ? result.removed.length
+    : Math.max(0, targets.length - (Array.isArray(result.kept) ? result.kept.length : 0));
+  return { ...result, expired };
 }
 
 export function setModeInActivity(data, { sessionId, candidateId, mode, settings, nowMs = Date.now() }) {
@@ -502,8 +583,6 @@ export function readReportMetadata(root, candidateId) {
       version: cleanText(skill.version, 80),
       owner: cleanText(skill.owner || skill.registry_source, 120),
       license: cleanText(skill.license, 80),
-      skill_md: cleanText(report.staged_skill_md, 600),
-      report_path: cleanText(report.report_path, 600),
       fetched_at: cleanText(report.fetched_at, 64),
       audit_verdict: cleanText(report.audit?.verdict, 20),
     };

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,6 +15,7 @@ import {
   ToolValidationError,
   apply,
   buildPythonArgs,
+  classifyPythonFailure,
   cleanupSessionActivity,
   currentTurnForExec,
   formatToolResult,
@@ -22,8 +23,12 @@ import {
   makeToolParameters,
   normalizeConfig,
   parseSkillDescription,
+  planManualCleanup,
+  pruneBusySessions,
   readTurnSkills,
+  recordTurnSkillOutcomeDetailed,
   recordTurnSkillOutcome,
+  recordUntrackedActivation,
   resolveSkillInfo,
   setSkillMode,
   stripFrontmatter,
@@ -31,6 +36,13 @@ import {
   validateToolArgs,
   verifyDeletedSessionAndCleanup,
 } from "../index.js";
+import {
+  loadTurnActivity,
+  markSessionAllCleaned,
+  markSessionCandidateCleaned,
+  reconcileTurnActivity,
+  reconcileTurnActivityChanged,
+} from "../lifecycle.js";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 
@@ -108,8 +120,8 @@ test("apply registers runtime skill, native tool, and routing guidance", () => {
   assert.equal(tool.parameters.required[0], "command");
   assert.deepEqual(tool.parameters.properties.command.enum.includes("inspect"), true);
   assert.deepEqual(tool.parameters.properties.command.enum.includes("route"), true);
-  assert.equal(tool.parameters.properties.min_downloads.minimum, SETTINGS_LIMITS.minDownloads.min);
-  assert.equal(tool.parameters.properties.min_endorsements.minimum, SETTINGS_LIMITS.minStars.min);
+  assert.equal(tool.parameters.properties.min_downloads.minimum, DEFAULT_SETTINGS.minDownloads);
+  assert.equal(tool.parameters.properties.min_endorsements.minimum, DEFAULT_SETTINGS.minStars);
   const guidance = ctx.sections.get("skill-scout-routing").text;
   const guidanceText = typeof guidance === "function" ? guidance({}) : guidance;
   assert.match(guidanceText, /installed skills already cover/);
@@ -184,8 +196,8 @@ test("Config schema and normalizeConfig enforce bounded settings", () => {
 test("configured floors flow into tool schema, guidance, and validation", () => {
   const custom = { minDownloads: 250, minStars: 5 };
   const schema = makeToolParameters(custom);
-  assert.equal(schema.properties.min_downloads.minimum, SETTINGS_LIMITS.minDownloads.min);
-  assert.equal(schema.properties.min_endorsements.minimum, SETTINGS_LIMITS.minStars.min);
+  assert.equal(schema.properties.min_downloads.minimum, 250);
+  assert.equal(schema.properties.min_endorsements.minimum, 5);
   assert.match(schema.properties.min_downloads.description, /configured floor is 250/);
   assert.match(makeRoutingGuidance(custom), /downloads\/installs >= 250, skill-level stars\/likes >= 5/);
   assert.match(makeRoutingGuidance(DEFAULT_SETTINGS), /Judgment mode is STANDARD/);
@@ -294,7 +306,7 @@ test("python arguments are structured and command scoped", () => {
   assert.deepEqual(buildPythonArgs(resident), [
     "activate",
     "cand-demo",
-    "--reviewed-files=SKILL.md",
+    "--reviewed-files-json=[\"SKILL.md\"]",
     "--notes=This is a reviewed long-stay activation for a multi-turn task.",
     "--long-stay",
     "--json",
@@ -320,7 +332,8 @@ test("result formatting preserves JSON, reports exit codes, and truncates large 
   assert.equal(plain.result.raw_text, "plain output");
   const huge = formatToolResult(0, JSON.stringify({ data: "x".repeat(200_000) }), "");
   assert.equal(huge.truncated, true);
-  assert.ok(huge.preview.length <= 180_000);
+  assert.equal(huge.result.summary, "output too large");
+  assert.ok(JSON.stringify(huge).length <= 180_000);
   const withVersion = formatToolResult(0, "{}", "", { version: PLUGIN_VERSION });
   assert.equal(withVersion.plugin_version, PLUGIN_VERSION);
   const noMeta = formatToolResult(0, "{}", "");
@@ -380,8 +393,8 @@ test("configured native tool uses configured schema and always reports version",
   const ctx = makeFakeCtx();
   apply(ctx, { minDownloads: 250, minStars: 5 });
   const tool = ctx.registeredTools.get("skill_scout");
-  assert.equal(tool.parameters.properties.min_downloads.minimum, SETTINGS_LIMITS.minDownloads.min);
-  assert.equal(tool.parameters.properties.min_endorsements.minimum, SETTINGS_LIMITS.minStars.min);
+  assert.equal(tool.parameters.properties.min_downloads.minimum, 250);
+  assert.equal(tool.parameters.properties.min_endorsements.minimum, 5);
   const result = await tool.execute({ command: "list" }, { signal: new AbortController().signal });
   assert.equal(result.ok, true);
   assert.equal(result.plugin_version, PLUGIN_VERSION);
@@ -1056,7 +1069,7 @@ test("session disposal hook cleans on delete but startup never sweeps active row
   assert.equal(existsSync(dir), true);
   // A session that is still live is also left alone.
   liveSession = { id: "session-disposing" };
-  persistedSessions = [];
+  persistedSessions = [{ header: { id: "session-other" } }];
   const stillLive = await verifyDeletedSessionAndCleanup(ctx, "session-disposing");
   assert.equal(stillLive.cleaned, false);
   assert.equal(stillLive.reason, "still-live");
@@ -1075,4 +1088,412 @@ test("session disposal hook cleans on delete but startup never sweeps active row
   for (const effect of [...ctx.effects].reverse()) effect.dispose?.();
   assert.equal(listeners.get("session/disposed").size, 0);
   assert.equal(listeners.get("api-session/removed").size, 0);
+}));
+
+test("untracked activations are registered instead of leaking silently", withScoutState(async (state) => {
+  const at = "2026-12-24T12:00:00.000Z";
+  const t0 = Date.parse(at);
+  const first = "cand-untracked-001";
+  const second = "cand-untracked-002";
+  const third = "cand-untracked-003";
+  for (const id of [first, second, third]) stageQuarantine(state, id, at);
+
+  // 1) session id that cannot own a ledger row
+  const badSession = { agent: { id: "bad session id", session: { snapshotEvents: () => [{ data: { turn: 2 } }] } } };
+  const invalidSession = recordTurnSkillOutcomeDetailed(
+    badSession,
+    { command: "activate", candidate_id: first },
+    okRun(activationOutput(first, "untracked-demo", at)),
+    { nowMs: t0 },
+  );
+  assert.equal(invalidSession.recorded, false);
+  assert.equal(invalidSession.untracked, true);
+  assert.equal(recordTurnSkillOutcome(badSession, { command: "activate", candidate_id: first }, okRun(activationOutput(first, "untracked-demo", at))), false);
+  assert.equal(readTurnSkills(`untracked:${first}`)[0].skills[0].status, "active");
+
+  // 2) turn number unavailable
+  const noTurn = { agent: { id: "session-untracked-b", session: { snapshotEvents: () => [] } } };
+  const missingTurn = recordTurnSkillOutcomeDetailed(
+    noTurn,
+    { command: "activate", candidate_id: second },
+    okRun(activationOutput(second, "untracked-b", at)),
+    { nowMs: t0 },
+  );
+  assert.equal(missingTurn.recorded, false);
+  assert.equal(missingTurn.untracked, true);
+  assert.equal(readTurnSkills(`untracked:${second}`)[0].skills[0].status, "active");
+
+  // 3) helper output that cannot be parsed
+  const unparsable = recordTurnSkillOutcomeDetailed(
+    execFor("session-untracked-c", 4),
+    { command: "activate", candidate_id: third },
+    { exitCode: 0, stdout: "not json at all", stderr: "" },
+    { nowMs: t0 },
+  );
+  assert.equal(unparsable.recorded, false);
+  assert.equal(unparsable.untracked, true);
+  assert.equal(readTurnSkills(`untracked:${third}`)[0].skills[0].status, "active");
+
+  // Nothing to claim: no quarantine copy means no untracked row.
+  const missing = "cand-untracked-missing-004";
+  const none = recordTurnSkillOutcomeDetailed(
+    badSession,
+    { command: "activate", candidate_id: missing },
+    okRun(activationOutput(missing, "missing", at)),
+    { nowMs: t0 },
+  );
+  assert.equal(none.untracked, false);
+  assert.deepEqual(readTurnSkills(`untracked:${missing}`), []);
+
+  // Re-registering the same copy is a no-op.
+  const again = recordUntrackedActivation(first, { nowMs: t0 });
+  assert.equal(again.tracked, false);
+  assert.equal(again.reason, "already-tracked");
+
+  // The tool path reports the fallback through host_note when the helper fails.
+  const fourth = "cand-untracked-005";
+  stageQuarantine(state, fourth, at);
+  const ctx = makeFakeCtx();
+  apply(ctx);
+  const tool = ctx.registeredTools.get("skill_scout");
+  const previousPython = process.env.SKILL_SCOUT_PYTHON;
+  process.env.SKILL_SCOUT_PYTHON = join(state, "no-such-python-binary");
+  try {
+    const result = await tool.execute(
+      {
+        command: "activate",
+        candidate_id: fourth,
+        reviewed_files: ["SKILL.md"],
+        notes: "Reviewed the staged copy and found nothing unsafe in it.",
+      },
+      { signal: new AbortController().signal },
+    );
+    assert.equal(result.ok, false);
+    assert.match(result.host_note, /未跟踪/);
+    assert.equal(readTurnSkills(`untracked:${fourth}`)[0].skills[0].status, "active");
+  } finally {
+    if (previousPython === undefined) delete process.env.SKILL_SCOUT_PYTHON;
+    else process.env.SKILL_SCOUT_PYTHON = previousPython;
+  }
+  for (const effect of [...ctx.effects].reverse()) effect.dispose?.();
+}));
+
+test("manual cleanup planning and marking never touch another session", withScoutState(async (state) => {
+  const at = "2026-12-24T12:00:00.000Z";
+  const t0 = Date.parse(at);
+  const shared = "cand-plan-shared-001";
+  const solo = "cand-plan-solo-002";
+  const sharedDir = stageQuarantine(state, shared, at);
+  const soloDir = stageQuarantine(state, solo, at);
+  assert.equal(recordTurnSkillOutcome(execFor("session-a", 1), { command: "activate" }, okRun(activationOutput(shared, "shared", at)), { nowMs: t0 }), true);
+  assert.equal(recordTurnSkillOutcome(execFor("session-a", 1), { command: "activate" }, okRun(activationOutput(solo, "solo", at)), { nowMs: t0 }), true);
+  assert.equal(recordTurnSkillOutcome(execFor("session-b", 2), { command: "activate" }, okRun(activationOutput(shared, "shared", at)), { nowMs: t0 }), true);
+
+  const data = loadTurnActivity(state);
+  assert.equal(reconcileTurnActivity(data, join(state, "quarantine")), data);
+
+  // Another session still references the copy: it must be retained.
+  const single = planManualCleanup({ all: false, candidate_id: shared }, "session-b", data);
+  assert.deepEqual(single.retained, [shared]);
+  assert.deepEqual(single.deletable, []);
+  assert.deepEqual(single.forced, []);
+  assert.equal(single.skipActiveSweep, false);
+
+  // Nothing else references it: it may be force-deleted.
+  const soloPlan = planManualCleanup({ all: false, candidate_id: solo }, "session-a", data);
+  assert.deepEqual(soloPlan.deletable, [solo]);
+  assert.deepEqual(soloPlan.forced, [solo]);
+  assert.deepEqual(soloPlan.retained, []);
+
+  // all=true only plans copies owned exclusively by the calling session.
+  const allFromA = planManualCleanup({ all: true }, "session-a", data);
+  assert.deepEqual(allFromA.retained, [shared]);
+  assert.deepEqual(allFromA.deletable, [solo]);
+  assert.deepEqual(allFromA.forced, [solo]);
+  assert.equal(allFromA.skipActiveSweep, true);
+  const allFromB = planManualCleanup({ all: true }, "session-b", data);
+  assert.deepEqual(allFromB.retained.sort(), [shared, solo].sort());
+  assert.deepEqual(allFromB.deletable, []);
+
+  // An unknown caller keeps every referenced copy.
+  const unknown = planManualCleanup({ all: false, candidate_id: solo }, "session-unknown", data);
+  assert.deepEqual(unknown.retained, [solo]);
+  assert.deepEqual(unknown.deletable, []);
+  assert.equal(unknown.skipActiveSweep, false);
+
+  // Marking is session scoped: session A keeps its active rows.
+  const activeIn = (ledger, sessionId) => Object.values(ledger.sessions[sessionId].turns)
+    .flat()
+    .filter((row) => row.status === "active")
+    .map((row) => row.candidate_id)
+    .sort();
+  assert.equal(markSessionCandidateCleaned(data, "session-b", shared, "manual", t0 + 1000), true);
+  assert.deepEqual(activeIn(data, "session-a"), [shared, solo].sort());
+  assert.deepEqual(activeIn(data, "session-b"), []);
+  assert.equal(markSessionCandidateCleaned(data, "session-missing", shared), false);
+  assert.equal(markSessionAllCleaned(data, "session-a", "manual", t0 + 2000), true);
+  assert.deepEqual(activeIn(data, "session-a"), []);
+  assert.equal(markSessionAllCleaned(data, "session-missing"), false);
+  assert.equal(existsSync(sharedDir), true);
+  assert.equal(existsSync(soloDir), true);
+
+  // Host-only python flags exist but are never model-settable.
+  assert.deepEqual(buildPythonArgs({ command: "cleanup", candidate_id: shared, force: true }), ["cleanup", shared, "--force", "--json"]);
+  assert.deepEqual(buildPythonArgs({ command: "cleanup", all: true, skip_active: true }), ["cleanup", "--all", "--skip-active", "--json"]);
+  assert.deepEqual(
+    buildPythonArgs({ command: "cleanup", all: true, skip_active: true, retain: [shared] }),
+    ["cleanup", "--all", "--skip-active", `--retain=["${shared}"]`, "--json"],
+  );
+  // Paths that contain commas survive the JSON form; the model cannot set host flags.
+  const comma = validateToolArgs({ command: "activate", candidate_id: "cand-demo", reviewed_files: ["SKILL.md", "data,1"], notes: "Reviewed every staged file including the comma-named helper." });
+  assert.deepEqual(buildPythonArgs(comma)[2], "--reviewed-files-json=[\"SKILL.md\",\"data,1\"]");
+  assert.throws(() => validateToolArgs({ command: "cleanup", candidate_id: shared, force: true }), /unknown argument/);
+  assert.throws(() => validateToolArgs({ command: "cleanup", all: true, skip_active: true }), /unknown argument/);
+}));
+
+test("busy session tracking is pruned to sessions that still own active rows", () => {
+  const data = {
+    version: 2,
+    sessions: {
+      "session-live": { turns: { "1": [{ candidate_id: "cand-a", status: "active" }] } },
+      "session-done": { turns: { "1": [{ candidate_id: "cand-b", status: "cleaned" }] } },
+      "session-empty": { turns: { "1": [] } },
+    },
+  };
+  assert.deepEqual(
+    pruneBusySessions(data, ["session-live", "session-done", "session-empty", "session-gone"]),
+    ["session-live"],
+  );
+  assert.deepEqual(pruneBusySessions(undefined, ["session-live"]), []);
+  assert.deepEqual(pruneBusySessions(data, undefined), []);
+});
+
+test("setSkillMode reports write-failed instead of throwing", withScoutState(async (state) => {
+  const at = "2026-12-24T12:00:00.000Z";
+  const t0 = Date.parse(at);
+  const candidateId = "cand-writefail-001";
+  stageQuarantine(state, candidateId, at);
+  assert.equal(recordTurnSkillOutcome(execFor("session-write", 1), { command: "activate" }, okRun(activationOutput(candidateId, "write-demo", at)), { nowMs: t0 }), true);
+
+  const blocker = join(state, `turn-skills.json.${process.pid}.tmp`);
+  mkdirSync(blocker, { recursive: true });
+  const failed = setSkillMode({ sessionId: "session-write", candidateId, mode: "single", settings: DEFAULT_SETTINGS, nowMs: t0 + 1000 });
+  assert.equal(failed.ok, false);
+  assert.equal(failed.error, "write-failed");
+
+  const ctx = makeFakeCtx();
+  apply(ctx);
+  const handler = ctx.rpcHandlers.get(TURN_SKILLS_CHANNEL);
+  const rpc = handler("set-skill-mode", { sessionId: "session-write", candidateId, mode: "single" });
+  assert.equal(rpc.ok, false);
+  assert.equal(rpc.error.code, "write-failed");
+
+  rmSync(blocker, { recursive: true, force: true });
+  const recovered = setSkillMode({ sessionId: "session-write", candidateId, mode: "single", settings: DEFAULT_SETTINGS, nowMs: t0 + 2000 });
+  assert.equal(recovered.ok, true);
+  for (const effect of [...ctx.effects].reverse()) effect.dispose?.();
+}));
+
+test("query and reviewed_files entries reject a leading dash", () => {
+  assert.throws(() => validateToolArgs({ command: "search", query: ["--max-results", "100000", "ppt"] }), /must not start with/);
+  assert.throws(() => validateToolArgs({ command: "scan-installed", query: ["-x"] }), /must not start with/);
+  assert.throws(
+    () => validateToolArgs({
+      command: "activate",
+      candidate_id: "cand-demo",
+      reviewed_files: ["--force"],
+      notes: "Reviewed the staged copy and found nothing unsafe in it.",
+    }),
+    /must not start with/,
+  );
+  assert.deepEqual(validateToolArgs({ command: "search", query: ["ppt", "slides"] }).query, ["ppt", "slides"]);
+  assert.equal(validateToolArgs({ command: "route", task: "- 写一个Word文档" }).task, "- 写一个Word文档");
+});
+
+test("python timeouts and output overflows are reported as such", () => {
+  assert.deepEqual(classifyPythonFailure({ killed: true, signal: "SIGTERM" }), { timedOut: true, outputTooLarge: false });
+  assert.deepEqual(classifyPythonFailure({ killed: true }), { timedOut: true, outputTooLarge: false });
+  assert.deepEqual(classifyPythonFailure({ code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER", killed: true }), { timedOut: false, outputTooLarge: true });
+  assert.deepEqual(classifyPythonFailure({ code: 3, stdout: "" }), { timedOut: false, outputTooLarge: false });
+  assert.deepEqual(classifyPythonFailure(undefined), { timedOut: false, outputTooLarge: false });
+
+  const timedOut = formatToolResult(1, "", "killed", { timedOut: true });
+  assert.equal(timedOut.timed_out, true);
+  assert.equal(timedOut.ok, false);
+  assert.equal(timedOut.exit_code, 1);
+  const overflow = formatToolResult(1, "", "", { outputTooLarge: true });
+  assert.equal(overflow.output_too_large, true);
+  assert.equal("timed_out" in overflow, false);
+  const noted = formatToolResult(0, "{}", "", { note: "host note text" });
+  assert.equal(noted.host_note, "host note text");
+  assert.equal("timed_out" in noted, false);
+});
+
+test("reconcileTurnActivityChanged reports whether any row was rewritten", withScoutState(async (state) => {
+  const at = "2026-12-24T12:00:00.000Z";
+  const t0 = Date.parse(at);
+  const candidateId = "cand-reconcile-001";
+  const dir = stageQuarantine(state, candidateId, at);
+  assert.equal(recordTurnSkillOutcome(execFor("session-reconcile", 1), { command: "activate" }, okRun(activationOutput(candidateId, "reconcile", at)), { nowMs: t0 }), true);
+
+  const data = loadTurnActivity(state);
+  const root = join(state, "quarantine");
+  assert.equal(reconcileTurnActivityChanged(data, root), false);
+  rmSync(dir, { recursive: true, force: true });
+  assert.equal(reconcileTurnActivityChanged(data, root), true);
+  assert.equal(reconcileTurnActivityChanged(data, root), false);
+  assert.equal(reconcileTurnActivity(data, root), data);
+  assert.equal(reconcileTurnActivityChanged(data, join(state, "missing-quarantine")), false);
+}));
+
+test("resolveSkillInfo flags rows that were resolved without a session", withScoutState(async (state) => {
+  const at = "2026-12-24T12:00:00.000Z";
+  const t0 = Date.parse(at);
+  const candidateId = "cand-cross-001";
+  stageQuarantine(state, candidateId, at, { name: "cross-demo", description: "A staged demo skill." });
+  assert.equal(recordTurnSkillOutcome(execFor("session-cross", 1), { command: "activate" }, okRun(activationOutput(candidateId, "cross-demo", at)), { nowMs: t0 }), true);
+
+  const scoped = resolveSkillInfo({ candidateId, sessionId: "session-cross" });
+  assert.equal(scoped.session_id, "session-cross");
+  assert.equal("cross_session" in scoped, false);
+  const unscoped = resolveSkillInfo({ candidateId });
+  assert.equal(unscoped.cross_session, true);
+  assert.equal(unscoped.session_id, "session-cross");
+  const invalid = resolveSkillInfo({ candidateId, sessionId: "bad session id" });
+  assert.equal(invalid.cross_session, true);
+  assert.equal(resolveSkillInfo({ candidateId: "../escape" }), undefined);
+}));
+
+test("an empty persisted session corpus is never treated as a deletion", withScoutState(async (state) => {
+  const at = "2026-12-24T12:00:00.000Z";
+  const t0 = Date.parse(at);
+  const candidateId = "cand-empty-corpus-001";
+  const dir = stageQuarantine(state, candidateId, at);
+  assert.equal(recordTurnSkillOutcome(execFor("session-empty-corpus", 1), { command: "activate" }, okRun(activationOutput(candidateId, "empty-corpus", at)), { nowMs: t0 }), true);
+
+  const emptyCtx = {
+    get: (key) => {
+      if (key === "sessions") return { get: () => undefined };
+      if (key === "sessionQuery") return { listSessions: async () => [] };
+      return undefined;
+    },
+  };
+  const empty = await verifyDeletedSessionAndCleanup(emptyCtx, "session-empty-corpus");
+  assert.equal(empty.cleaned, false);
+  assert.equal(empty.reason, "unverifiable");
+  assert.equal(existsSync(dir), true);
+  assert.equal(readTurnSkills("session-empty-corpus")[0].skills[0].status, "active");
+
+  const nonArrayCtx = {
+    get: (key) => {
+      if (key === "sessions") return { get: () => undefined };
+      if (key === "sessionQuery") return { listSessions: async () => ({ sessions: [] }) };
+      return undefined;
+    },
+  };
+  const nonArray = await verifyDeletedSessionAndCleanup(nonArrayCtx, "session-empty-corpus");
+  assert.equal(nonArray.reason, "unverifiable");
+  assert.equal(existsSync(dir), true);
+}));
+
+test("oversized results are trimmed structurally and stay valid JSON", () => {
+  const big = { results: Array.from({ length: 400 }, (_, index) => ({ id: index, blob: "x".repeat(1000) })) };
+  const trimmed = formatToolResult(0, JSON.stringify(big), "");
+  assert.equal(trimmed.truncated, true);
+  assert.ok(JSON.stringify(trimmed).length <= 180_000);
+  assert.ok(Array.isArray(trimmed.result.results));
+  assert.ok(trimmed.result.results.length > 0 && trimmed.result.results.length < 400);
+  assert.equal(trimmed.result._omitted_results, 400 - trimmed.result.results.length);
+  assert.doesNotThrow(() => JSON.parse(JSON.stringify(trimmed)));
+
+  const unshrinkable = formatToolResult(0, JSON.stringify({ data: "x".repeat(200_000) }), "");
+  assert.equal(unshrinkable.truncated, true);
+  assert.equal(unshrinkable.result.summary, "output too large");
+  assert.deepEqual(unshrinkable.result.keys, ["data"]);
+  assert.ok(JSON.stringify(unshrinkable).length <= 180_000);
+});
+
+test("a corrupt activity ledger is preserved on disk and treated as empty", withScoutState(async (state) => {
+  const file = join(state, "turn-skills.json");
+  writeFileSync(file, "{not json");
+  assert.deepEqual(readTurnSkills("session-any"), []);
+  const preserved = readdirSync(state).filter((name) => name.startsWith("turn-skills.json.corrupt-"));
+  assert.equal(preserved.length, 1);
+  assert.equal(readFileSync(join(state, preserved[0]), "utf8"), "{not json");
+
+  // A ledger path that is not a regular file is preserved the same way.
+  mkdirSync(file, { recursive: true });
+  assert.deepEqual(readTurnSkills("session-any"), []);
+  const afterDirectory = readdirSync(state).filter((name) => name.startsWith("turn-skills.json.corrupt-"));
+  assert.equal(afterDirectory.length, 2);
+}));
+
+test("manual cleanup through the tool never deletes a copy another session still uses", withScoutState(async (state) => {
+  const at = "2026-12-24T12:00:00.000Z";
+  const t0 = Date.parse(at);
+  const shared = "cand-tool-shared-001";
+  const solo = "cand-tool-solo-002";
+  const sharedDir = stageQuarantine(state, shared, at);
+  const soloDir = stageQuarantine(state, solo, at);
+  assert.equal(recordTurnSkillOutcome(execFor("session-a", 1), { command: "activate" }, okRun(activationOutput(shared, "shared", at)), { nowMs: t0 }), true);
+  assert.equal(recordTurnSkillOutcome(execFor("session-a", 1), { command: "activate" }, okRun(activationOutput(solo, "solo", at)), { nowMs: t0 }), true);
+  assert.equal(recordTurnSkillOutcome(execFor("session-b", 2), { command: "activate" }, okRun(activationOutput(shared, "shared", at)), { nowMs: t0 }), true);
+
+  const ctx = makeFakeCtx();
+  apply(ctx);
+  const tool = ctx.registeredTools.get("skill_scout");
+  const previousPython = process.env.SKILL_SCOUT_PYTHON;
+  // Every helper call fails, so a synthetic "retained" result proves the helper
+  // was never invoked for that candidate.
+  process.env.SKILL_SCOUT_PYTHON = join(state, "no-such-python-binary");
+  const signal = new AbortController().signal;
+  const activeIn = (sessionId) => readTurnSkills(sessionId)
+    .flatMap((turn) => turn.skills)
+    .filter((row) => row.status === "active")
+    .map((row) => row.candidate_id)
+    .sort();
+  try {
+    // 1) Another session still references the copy: retained, helper not called.
+    const retained = await tool.execute({ command: "cleanup", candidate_id: shared }, { agent: { id: "session-b" }, signal });
+    assert.equal(retained.ok, true);
+    assert.equal(retained.result.status, "retained");
+    assert.equal(retained.result.reason, "referenced-by-other-session");
+    assert.match(retained.host_note, /保留/);
+    assert.deepEqual(activeIn("session-a"), [shared, solo].sort());
+    assert.deepEqual(activeIn("session-b"), []);
+    assert.equal(existsSync(sharedDir), true);
+
+    // 2) An unknown caller cannot force-delete anything that is still referenced.
+    const unknown = await tool.execute({ command: "cleanup", candidate_id: solo }, { signal });
+    assert.equal(unknown.ok, true);
+    assert.equal(unknown.result.status, "retained");
+    assert.equal(unknown.result.reason, "unknown-session");
+    assert.deepEqual(activeIn("session-a"), [shared, solo].sort());
+    assert.equal(existsSync(soloDir), true);
+
+    // 3) A copy only this session references reaches the helper; the row stays
+    //    active because marking happens only after a confirmed deletion.
+    const soloRun = await tool.execute({ command: "cleanup", candidate_id: solo }, { agent: { id: "session-a" }, signal });
+    assert.equal(soloRun.ok, false);
+    assert.equal(soloRun.exit_code, 1);
+    assert.deepEqual(activeIn("session-a"), [shared, solo].sort());
+    assert.equal(existsSync(soloDir), true);
+
+    // 4) all=true from an unknown caller only sweeps non-active copies.
+    const sweep = await tool.execute({ command: "cleanup", all: true }, { signal });
+    assert.equal(sweep.ok, false);
+    assert.match(sweep.host_note, /无法确认调用会话归属/);
+    assert.deepEqual(activeIn("session-a"), [shared, solo].sort());
+
+    // 5) An unreadable ledger refuses every deletion.
+    writeFileSync(join(state, "turn-skills.json"), "{not json");
+    const corrupt = await tool.execute({ command: "cleanup", candidate_id: shared }, { agent: { id: "session-a" }, signal });
+    assert.equal(corrupt.ok, true);
+    assert.equal(corrupt.result.reason, "ledger-unavailable");
+    assert.equal(existsSync(sharedDir), true);
+  } finally {
+    if (previousPython === undefined) delete process.env.SKILL_SCOUT_PYTHON;
+    else process.env.SKILL_SCOUT_PYTHON = previousPython;
+    for (const effect of [...ctx.effects].reverse()) effect.dispose?.();
+  }
 }));

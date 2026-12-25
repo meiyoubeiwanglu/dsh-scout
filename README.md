@@ -6,9 +6,9 @@
 
 | 路径 | 说明 |
 | --- | --- |
-| `plugin/` | DSH 插件 `dsh-skill-scout` 1.7.3：运行时技能、`skill_scout` 原生工具、按收益触发的任务路由与探索模式、关键词排序、动态设置页、临时/长驻留生命周期、回合栏、简介分页与按工作区→会话→技能逐级浏览的调用历史 |
-| `skill/` | 技能 1.5.1 独立源码：`SKILL.md`、任务路由/探索模式/关键词规范化/口碑排序、Python 标准库审计工具、安全策略与测试 |
-| `dist/` | 当前发布包：`dsh-skill-scout-1.7.3.tgz`（npm tarball）、`dsh-skill-scout-1.7.3.zip`、`skill-scout-1.5.1.zip` |
+| `plugin/` | DSH 插件 `dsh-skill-scout` 1.7.4：运行时技能、`skill_scout` 原生工具、按收益触发的任务路由与探索模式、关键词排序、动态设置页、临时/长驻留生命周期、回合栏、简介分页与按工作区→会话→技能逐级浏览的调用历史 |
+| `skill/` | 技能 1.5.2 独立源码：`SKILL.md`、任务路由/探索模式/关键词规范化/口碑排序、Python 标准库审计工具、安全策略与测试 |
+| `dist/` | 当前发布包：`dsh-skill-scout-1.7.4.tgz`（npm tarball）、`dsh-skill-scout-1.7.4.zip`、`skill-scout-1.5.2.zip` |
 
 更详细的说明：
 
@@ -32,6 +32,16 @@
 - **隔离与审计**：安全解包、哈希校验、路径/符号链接/体积限制、静态规则检测、人工复核门、单任务临时激活与需手动开启的长驻留模式；技能始终不安装、不注册到技能目录。
 - **不自动安装第三方技能**：候选只进入 `~/.dsh/skill-scout/quarantine`，不写入技能目录、不自动执行下载代码。
 
+## 1.7.4 审核修复（安全与健壮性）
+
+- **审计与复核闸门**：超长行不再静默截断（20 万字符内整行匹配，更长按 4000 字符窗口、2000 重叠扫描），非 `doc` 文件的超长行产出 medium `oversized-line`（每文件最多 20 条加一条汇总）；`text` 类文件（无扩展名、无 shebang）纳入必需复核集合；隐藏字符按 Unicode 类别检测、规则在去隐藏字符 + NFKC 归一文本上匹配；发布方哈希比对容忍外层目录剥离；复核路径归一支持根目录点文件与大小写差异。
+- **网络**：全部请求固定主机白名单（ClawHub / skills.sh / GitHub API / codeload / SkillPie），自定义重定向处理器逐跳在发请求前校验 `https` 与主机；搜索改为并发（每来源一任务，整体 90 秒、来源 45 秒超时，合并顺序确定）。
+- **清理与会话隔离**：手动 `cleanup` 只标记并清理调用会话的行与副本，其他会话仍有活跃引用时保留副本并在工具结果 `host_note` 说明；`all: true` 先删本会话独占候选再执行 `cleanup --all --skip-active`；激活记账失败（会话 id 非法、回合号缺失、输出不可解析、子进程超时/中止）时登记为 `untracked:<candidate-id>` 未跟踪激活，仍可被保留时间回收；会话删除核验在持久化会话列表为空时不再视为删除证据；忙碌会话集合按账本修剪。
+- **工具与设置**：工具结果新增 `host_note` / `timed_out` / `output_too_large`，超长结果改为结构化裁剪并保持合法 JSON；`query` / `reviewed_files` 拒绝前导 `-`；工具 schema 的 `minimum` 跟随当前门槛；损坏账本改名保留现场；账本改紧凑 JSON；脚本侧 `--limit` / `--max-results` 夹取到 20 / 80。
+- **客户端**：保存改为严格快照核对（未确认写入不再误判为成功）+ 草稿基线 + 部分生效文案 + 迟到写入排队；TTL 刷新改为静默刷新与单一共享定时器（未到期最长 5 分钟、过期仍活跃 60 秒）；长驻留确认弹窗焦点陷阱与焦点归还、回合栏菜单键盘可达；实例级唯一 DOM id；样式去重注入；减少动态效果覆盖过渡；外链协议二次校验；工作区路径只显示最后两级；`apply` 返回清理函数。
+- **路由**：交付意图（做成/转成/整理成/生成/导出等）优先于“推荐类”跳过；简单计算判定收紧（日期、IP、版本号不再误判）；输入上限 20000 字符并输出 `truncated`。
+- **复审追加修复**：隐藏/控制字符分两档（双向控制与零宽空格族高危；ANSI 转义、软连字符、ZWJ、换页符、DEL 为 medium）；超长行 20 万字符内整行匹配、之后 4000/2000 窗口扫描，`oversized-line` 每文件最多 20 条加一条汇总；搜索改为守护线程并保留已完成来源的结果；`activation.json` 不可读时保守视为仍在使用，`cleanup --all` 新增 `--retain`（宿主传入仍被引用的候选 id）；`--reviewed-files-json` 支持含逗号的路径；交付意图正则要求带宾语或具体交付物；读取期异常统一转 `ArchiveRejected`；`rating` 回退仅限 ClawHub；隔离根目录同样 `0o700`。宿主侧：账本不可读时拒绝任何删除、删除前重新规划、未知会话不强制删除、清理时把仍被引用的 id 传给脚本。客户端侧：Escape 关闭菜单不再被焦点归还重新打开、详情页在记录消失时清空陈旧卡片、临时读取失败保留旧数据并重新武装刷新、保存基线 10 秒后释放、待定写入按时间与数量封顶、样式在渲染期注入避免首帧无样式、刷新按钮显示进行中状态、实例 id 追加计数器保证唯一。
+
 ## 安装
 
 ### 从 npm 安装
@@ -42,11 +52,11 @@ DSH 插件管理器可直接安装 npm 包名：
 dsh-skill-scout
 ```
 
-或指定版本 `dsh-skill-scout@1.7.3`。发布信息见 [npmjs.com/package/dsh-skill-scout](https://www.npmjs.com/package/dsh-skill-scout)。
+或指定版本 `dsh-skill-scout@1.7.4`。发布信息见 [npmjs.com/package/dsh-skill-scout](https://www.npmjs.com/package/dsh-skill-scout)。
 
 ### 从 GitHub Releases 安装
 
-在 [GitHub Releases](https://github.com/meiyoubeiwanglu/dsh-skill-scout/releases) 下载 `dsh-skill-scout-1.7.3.tgz` 或离线压缩包后，通过 DSH 插件管理器安装固定版本。
+在 [GitHub Releases](https://github.com/meiyoubeiwanglu/dsh-skill-scout/releases) 下载 `dsh-skill-scout-1.7.4.tgz` 或离线压缩包后，通过 DSH 插件管理器安装固定版本。
 
 ### 从本地目录安装
 
@@ -73,7 +83,7 @@ cd ../skill
 python -m unittest discover -s tests
 ```
 
-插件侧 19 项测试（含会话删除前核验卸载/关闭、TTL 兜底、跨会话引用保护、长驻留模式、5 分钟默认保留窗口与升格、工作区/会话历史归属、探索模式配置与传递），技能侧 34 项测试（含标准模式小幅扩展、探索模式边界与 CLI/环境变量开关）。插件测试还包含本地 UI harness（`plugin/tests/ui-harness.html`）与真实 React 渲染截图。
+插件侧 45 项测试（`plugin.test.mjs` 31 项 + `client.test.mjs` 14 项：会话删除前核验卸载/关闭、TTL 兜底、跨会话引用保护、长驻留模式、5 分钟保留窗口与升格、历史归属、探索模式、未跟踪激活兜底、按会话清理规划、忙碌修剪、写盘失败、参数注入、超时/溢出标记、结构化截断、损坏账本保护，以及客户端快照核对、刷新节奏、外链校验、路径缩写、共享调度器、样式去重、卸载清理），技能侧 64 项测试（审计整行/分段扫描与隐藏字符两档、逐跳主机校验、损坏归档与解码错误、路由交付意图与计算收紧、门槛下限、并发与超时、清理开关与 `--retain`、复核闸门归一与 JSON 路径；Windows 下符号链接隔离根用例跳过 1 项）。插件测试还包含本地 UI harness（`plugin/tests/ui-harness.html`）与真实 React 渲染截图。
 
 ## 安全边界
 

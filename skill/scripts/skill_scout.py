@@ -18,10 +18,12 @@ import io
 import json
 import math
 import os
+import queue
 import re
 import secrets
 import shutil
 import sys
+import threading
 import time
 import unicodedata
 import urllib.error
@@ -32,7 +34,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 
-VERSION = "1.5.1"
+VERSION = "1.5.2"
 SCHEMA_VERSION = 1
 USER_AGENT = f"skill-scout/{VERSION} (local skill safety helper)"
 DEFAULT_TIMEOUT = 25
@@ -53,6 +55,19 @@ SKILLS_SH_BASE = "https://skills.sh"
 SKILLPIE_BASE = "https://skillpie.cn"
 GITHUB_API = "https://api.github.com"
 CODELOAD = "https://codeload.github.com"
+
+# Every outbound request is pinned to one of these host sets (including the
+# "www." variants that marketplaces redirect to).
+CLAWHUB_HOSTS = {"clawhub.ai", "www.clawhub.ai"}
+SKILLS_SH_HOSTS = {"skills.sh", "www.skills.sh"}
+SKILLPIE_HOSTS = {"skillpie.cn", "www.skillpie.cn"}
+GITHUB_API_HOSTS = {"api.github.com"}
+CODELOAD_HOSTS = {"codeload.github.com"}
+
+# Search fans out to every marketplace concurrently, bounded by one overall
+# deadline plus a per-source timeout.
+SEARCH_DEADLINE_SECONDS = 90.0
+SEARCH_SOURCE_TIMEOUT_SECONDS = 45.0
 
 
 class ScoutError(Exception):
@@ -99,6 +114,10 @@ def _json_dump(path: Path, value: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass  # best effort; Windows and some filesystems ignore POSIX modes
     os.replace(tmp, path)
 
 
@@ -137,6 +156,23 @@ def as_int(value: Any) -> int | None:
         return None
 
 
+class _HostCheckedRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Validate every redirect hop *before* urllib issues the next request."""
+
+    def __init__(self, allowed_hosts: set[str] | None = None) -> None:
+        super().__init__()
+        self._allowed = {h.casefold() for h in allowed_hosts} if allowed_hosts is not None else None
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[no-untyped-def]
+        target = urllib.parse.urljoin(getattr(req, "full_url", "") or "", newurl)
+        parsed = urllib.parse.urlparse(target)
+        if parsed.scheme != "https" or not parsed.hostname:
+            raise HttpError(f"refusing redirect to non-HTTPS URL: {sanitize_text(target, 200)}")
+        if self._allowed is not None and parsed.hostname.casefold() not in self._allowed:
+            raise HttpError(f"refusing redirect outside the allowed hosts: {parsed.hostname}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def http_get(
     url: str,
     *,
@@ -150,6 +186,7 @@ def http_get(
         raise HttpError(f"refusing non-HTTPS URL: {url}")
     if allowed_hosts is not None and parsed.hostname.casefold() not in {h.casefold() for h in allowed_hosts}:
         raise HttpError(f"refusing URL outside the allowed hosts: {parsed.hostname}")
+    opener = urllib.request.build_opener(_HostCheckedRedirectHandler(allowed_hosts))
     last: Exception | None = None
     for attempt in range(2):
         req = urllib.request.Request(
@@ -158,7 +195,7 @@ def http_get(
             method="GET",
         )
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
+            with opener.open(req, timeout=timeout) as resp:
                 final_url = resp.geturl()
                 final = urllib.parse.urlparse(final_url)
                 if final.scheme != "https":
@@ -350,7 +387,7 @@ def configured_thresholds() -> dict[str, int]:
     out = dict(DEFAULT_THRESHOLDS)
     env_downloads = as_int(os.environ.get("SKILL_SCOUT_MIN_DOWNLOADS"))
     env_endorsements = as_int(os.environ.get("SKILL_SCOUT_MIN_ENDORSEMENTS"))
-    if env_downloads is not None and 0 <= env_downloads <= 10_000_000:
+    if env_downloads is not None and 100 <= env_downloads <= 10_000_000:
         out["min_downloads"] = env_downloads
     if env_endorsements is not None and 0 <= env_endorsements <= 1_000_000:
         out["min_endorsements"] = env_endorsements
@@ -365,6 +402,8 @@ def normalize_thresholds(thresholds: dict[str, Any] | None = None) -> dict[str, 
             n = as_int(v)
             if n is None or n < 0:
                 raise ScoutError(f"invalid threshold {k}={v!r}")
+            if k == "min_downloads" and n < 100:
+                raise ScoutError(f"threshold min_downloads={n} is below the absolute minimum 100")
             if n < base[k]:
                 raise ScoutError(
                     f"threshold {k}={n} is below the configured floor {base[k]}; "
@@ -386,6 +425,16 @@ _CREATION_REQUEST_RE = re.compile(
     r"(?:做|写|制作|生成|创建|设计|开发|编写|实现|整理|分析|处理|排版|转换|查找)"
     r"|(?:^|[，,；;])\s*(?:做|写|制作|生成|创建|设计|开发|编写|实现|整理|分析|处理|排版|转换|查找)(?:一|个|份|一份|一个)"
 )
+_DELIVERABLE_RE = re.compile(
+    # A transform verb followed by an object is a deliverable request.
+    r"(?:做成|转成|转为|整理成|汇总成|写成|改成|翻译成|剪辑成|合并成|拆分成|排版成|转换成)\s*\S"
+    # A production verb only counts with an explicit quantity or a concrete
+    # artifact, and never when the sentence is about a tool for doing it.
+    r"|(?:生成|制作|导出|绘制|整理|汇总)\s*(?:一[份个张页]|这[份个张]|那[份个张])\s*\S"
+    r"|(?:生成|制作|导出|绘制)\s*(?:这|那)?\s*\S{0,8}?"
+    r"(?:PPT|文档|表格|报告|图片|视频|音频|音乐|简历|合同|论文|方案|清单|模板|海报|封面)"
+    r"(?!\s*(?:的)?(?:软件|工具|教程|方法|网站|平台|应用|APP|插件))"
+)
 _SIMPLE_DEFINITION_RE = re.compile(
     r"^\s*(?:(?:请问|问一下|想知道|谁能告诉我)[,，\s]*)?"
     r"(?:(?:什么是|啥是|什么叫)\s*\S.*|.*?(?:是什么|是啥|是什么意思|什么含义|什么定义|怎么读|怎么拼|有什么区别|区别是什么|和.+?有什么区别))"
@@ -405,7 +454,16 @@ _SIMPLE_LOOKUP_RE = re.compile(
     re.I,
 )
 _SIMPLE_GREETING_RE = re.compile(r"^\s*(?:你好|您好|嗨|哈喽|hi|hello|hey|早上好|上午好|下午好|晚上好|谢谢|thanks|thank\s+you)\s*[!！。？?]*$", re.I)
-_SIMPLE_CALC_RE = re.compile(r"^\s*[\d\s+\-*/×÷().%=?？=＝]+(?:等于几|等于多少)?[?？=＝]*\s*$|^\s*\d+\s*(?:加|减|乘|除以)\s*\d+\s*(?:等于几|等于多少|是多少)?[?？]*\s*$")
+_SIMPLE_CALC_RE = re.compile(
+    r"^\s*\d+(?:\.\d+)?\s*[+\-*/×÷%]\s*\d+(?:\.\d+)?(?:\s*[+\-*/×÷%]\s*\d+(?:\.\d+)?)*\s*"
+    r"(?:等于几|等于多少|是多少)?[?？=＝]*\s*$"
+    r"|^\s*\d+\s*(?:加|减|乘|除以)\s*\d+\s*(?:等于几|等于多少|是多少)?[?？]*\s*$"
+)
+_CALC_EXCLUDE_RE = re.compile(
+    r"\d{4}-\d{1,2}-\d{1,2}"          # dates such as 2026-12-25
+    r"|\d{1,3}(?:\.\d{1,3}){3}"        # IPv4 addresses
+    r"|\d+(?:\.\d+)+"                  # pure version numbers such as 1.2.3
+)
 
 _TASK_ROUTES: list[dict[str, Any]] = [
     {
@@ -704,7 +762,8 @@ def route_task(task: str, exploratory: bool = False) -> dict[str, Any]:
     raw = " ".join(str(task or "").split()).strip()
     if not raw:
         raise ScoutError("route requires a non-empty task description")
-    text = raw[:8000]
+    text = raw[:20000]
+    truncated = len(raw) > 20000
     aliases: list[dict[str, str]] = []
     if _PTT_ALIAS_RE.search(text):
         aliases.append({"from": "ptt", "to": "ppt"})
@@ -712,6 +771,7 @@ def route_task(task: str, exploratory: bool = False) -> dict[str, Any]:
     lower = canonical.casefold()
     has_help = bool(_DIRECT_HELP_RE.search(canonical))
     creation_request = bool(_CREATION_REQUEST_RE.search(canonical))
+    deliverable_request = bool(_DELIVERABLE_RE.search(canonical))
 
     matched: list[dict[str, Any]] = []
     artifact_only: list[dict[str, Any]] = []
@@ -730,11 +790,11 @@ def route_task(task: str, exploratory: bool = False) -> dict[str, Any]:
     simple_signal: str | None = None
     if _SIMPLE_GREETING_RE.match(canonical):
         simple_reason, simple_signal = "这是问候或客套话，直接回应即可，不需要检索或临时启用技能。", "greeting"
-    elif _SIMPLE_CALC_RE.match(canonical):
+    elif _SIMPLE_CALC_RE.match(canonical) and not _CALC_EXCLUDE_RE.search(canonical):
         simple_reason, simple_signal = "这是简单计算或基础问答，直接用通用能力回答即可，不需要技能检索。", "basic_calculation"
     elif _SIMPLE_DEFINITION_RE.match(canonical):
         simple_reason, simple_signal = "这是基础概念/定义类问题，直接回答或普通搜索即可，不需要专门技能。", "definition_question"
-    elif _SIMPLE_RECOMMEND_RE.match(canonical) and not creation_request:
+    elif _SIMPLE_RECOMMEND_RE.match(canonical) and not creation_request and not deliverable_request:
         simple_reason, simple_signal = "这是推荐/盘点类简单查询，直接检索或回答即可，不需要临时启用技能。", "simple_recommendation"
     elif _SIMPLE_HOW_RE.match(canonical) and not has_help:
         simple_reason, simple_signal = "这是“怎么做/如何…”类教程问题；标准模式先直接回答，只有明确要求产出交付物时才为制作任务启用技能。", "howto_question"
@@ -772,6 +832,8 @@ def route_task(task: str, exploratory: bool = False) -> dict[str, Any]:
             result["category_labels"] = {item["id"]: item["label"] for item in category_items}
         if general_hint:
             result["general_hint"] = general_hint
+        if truncated:
+            result["truncated"] = True
         return result
 
     def skip(reason: str, signals: list[str], confidence: str = "high") -> dict[str, Any]:
@@ -794,14 +856,11 @@ def route_task(task: str, exploratory: bool = False) -> dict[str, Any]:
     if simple_reason is not None and simple_signal == "definition_question" and not creation_request:
         return skip(simple_reason, [simple_signal])
     if simple_reason is not None and simple_signal == "howto_question":
-        if has_help:
-            # A direct request can still carry concrete value; handled below.
-            pass
-        elif matched:
+        if matched:
             # Slight standard-mode improvement: an explicit how-to about a real
             # artifact/action (e.g. "如何写PPT") may benefit from a domain skill.
             pass
-        elif artifact_only and (exploratory or has_help or creation_request):
+        elif artifact_only and (exploratory or creation_request):
             pass
         elif exploratory and _EXPLORATORY_ACTION_RE.search(canonical) and len(raw) >= 8:
             pass
@@ -865,7 +924,7 @@ def _rank_search_result(candidate: dict[str, Any], query_count: int) -> dict[str
         endorsements = as_int(metrics.get("stars")) or as_int(metrics.get("likes")) or 0
     popularity = min(1.0, math.log1p(max(0, downloads)) / math.log1p(1_000_000))
     quality = min(1.0, math.log1p(max(0, endorsements)) / math.log1p(10_000))
-    coverage = min(1.0, len(candidate.get("matched_queries") or []) / max(1, min(3, query_count or 1)))
+    coverage = min(1.0, len(candidate.get("matched_queries") or []) / max(1, query_count or 1))
     score = round((popularity * 0.45 + quality * 0.35 + coverage * 0.20) * 100, 2)
     return {
         "score": score,
@@ -909,6 +968,10 @@ def evaluate_reputation(source: str, metrics: dict[str, Any], thresholds: dict[s
         downloads = as_int(metrics.get("installs"))
     endorsement_kind = {"clawhub": "stars", "skillpie": "likes", "skills.sh": "endorsements"}.get(source, "endorsements")
     endorsement_count = as_int(metrics.get(endorsement_kind)) if endorsement_kind not in ("endorsements",) else None
+    if endorsement_count is None:
+        # ClawHub exposes the same skill-level counter as "rating" in some responses.
+        if source == "clawhub":
+            endorsement_count = as_int(metrics.get("rating"))
     comments = as_int(metrics.get("comments"))
     reasons: list[str] = []
     if downloads is None:
@@ -945,13 +1008,16 @@ def normalize_clawhub_result(item: dict[str, Any], query: str, *, thresholds: di
         return None
     native_stats = (((item.get("native") or {}).get("skill") or {}).get("stats") or {})
     stats = {**native_stats}
-    for k in ("downloads", "installs", "stars", "comments"):
+    for k in ("downloads", "installs", "stars", "comments", "rating"):
         if as_int(stats.get(k)) is None and as_int(item.get(k)) is not None:
             stats[k] = item.get(k)
+    stars = as_int(stats.get("stars"))
+    if stars is None:
+        stars = as_int(stats.get("rating"))
     metrics = {
         "downloads": as_int(stats.get("downloads")),
         "installs": as_int(stats.get("installs")),
-        "stars": as_int(stats.get("stars")),
+        "stars": stars,
         "comments": as_int(stats.get("comments")),
         "updated_at": iso_from_ms(item.get("updatedAt") or (item.get("metrics") or {}).get("updatedAt")),
     }
@@ -1028,7 +1094,7 @@ def normalize_skillpie_result(item: dict[str, Any], query: str, *, thresholds: d
 def _search_clawhub_live(queries: list[str], limit: int, thresholds: dict[str, int]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for q in queries:
-        data = http_get_json(_clawhub_search_url(q, limit))
+        data = http_get_json(_clawhub_search_url(q, limit), allowed_hosts=CLAWHUB_HOSTS)
         for item in (data.get("results") or [])[:limit]:
             if isinstance(item, dict):
                 norm = normalize_clawhub_result(item, q, thresholds=thresholds)
@@ -1041,7 +1107,7 @@ def _search_skills_sh_live(queries: list[str], limit: int, thresholds: dict[str,
     out: list[dict[str, Any]] = []
     for q in queries:
         url = f"{SKILLS_SH_BASE}/api/search?q={urllib.parse.quote(q)}"
-        data = http_get_json(url)
+        data = http_get_json(url, allowed_hosts=SKILLS_SH_HOSTS)
         for item in (data.get("skills") or [])[:limit]:
             if isinstance(item, dict):
                 norm = normalize_skills_sh_result(item, q, thresholds=thresholds)
@@ -1057,7 +1123,7 @@ def _search_skillpie_live(queries: list[str], limit: int, thresholds: dict[str, 
             f"{SKILLPIE_BASE}/api/skills?query={urllib.parse.quote(q)}"
             f"&sortBy=comprehensive&limit={max(1, min(limit, 100))}"
         )
-        data = http_get_json(url)
+        data = http_get_json(url, allowed_hosts=SKILLPIE_HOSTS)
         for item in (data.get("skills") or [])[:limit]:
             if isinstance(item, dict):
                 norm = normalize_skillpie_result(item, q, thresholds=thresholds)
@@ -1072,6 +1138,8 @@ def search_markets(
     limit: int = 6,
     thresholds: dict[str, Any] | None = None,
     max_results: int = 36,
+    deadline_seconds: float = SEARCH_DEADLINE_SECONDS,
+    source_timeout: float = SEARCH_SOURCE_TIMEOUT_SECONDS,
 ) -> dict[str, Any]:
     cleaned: list[str] = []
     for q in queries:
@@ -1087,17 +1155,66 @@ def search_markets(
     if limit < 1 or limit > 20:
         raise ScoutError("--limit must be between 1 and 20")
     th = normalize_thresholds(thresholds)
-    errors: list[dict[str, str]] = []
-    collected: list[dict[str, Any]] = []
-    for source, fn in (
+    sources: tuple[tuple[str, Any], ...] = (
         ("clawhub", _search_clawhub_live),
         ("skills.sh", _search_skills_sh_live),
         ("skillpie", _search_skillpie_live),
-    ):
+    )
+    errors: list[dict[str, str]] = []
+    results_by_source: dict[str, list[dict[str, Any]]] = {}
+    started = time.monotonic()
+    deadline = started + max(0.1, float(deadline_seconds))
+    per_source = max(0.1, float(source_timeout))
+    outcome_queue: "queue.Queue[tuple[str, str, Any]]" = queue.Queue()
+
+    def _worker(name: str, fn: Any) -> None:
         try:
-            collected.extend(fn(cleaned, limit, th))
+            outcome_queue.put((name, "ok", fn(cleaned, limit, th)))
         except Exception as exc:  # a partial failure must not hide healthy sources
-            errors.append({"source": source, "error": sanitize_text(exc, 240)})
+            outcome_queue.put((name, "error", exc))
+
+    # Daemon threads on purpose: a source stuck in a socket read must not keep
+    # the process alive past the deadline, so the CLI wall clock stays bounded.
+    for name, fn in sources:
+        threading.Thread(target=_worker, args=(name, fn), name=f"skill-scout-{name}", daemon=True).start()
+
+    pending = {name for name, _fn in sources}
+    source_deadline = {name: started + per_source for name in pending}
+    while pending:
+        now = time.monotonic()
+        if now >= deadline:
+            break
+        next_source = min(source_deadline[name] for name in pending)
+        wait = max(0.0, min(deadline, next_source) - now)
+        try:
+            name, kind, payload = outcome_queue.get(timeout=wait)
+        except queue.Empty:
+            now = time.monotonic()
+            expired = [source for source in pending if now >= source_deadline[source] or now >= deadline]
+            if not expired:
+                continue
+            for source in expired:
+                pending.discard(source)
+                errors.append({
+                    "source": source,
+                    "error": "search deadline exceeded before this source finished" if now >= deadline else f"source timed out after {per_source:.1f}s",
+                })
+            continue
+        if name not in pending:
+            continue
+        pending.discard(name)
+        if kind == "ok":
+            results_by_source[name] = payload
+        else:
+            errors.append({"source": name, "error": sanitize_text(payload, 240)})
+    for name in sorted(pending):
+        errors.append({"source": name, "error": "search deadline exceeded before this source finished"})
+    source_order = {name: index for index, (name, _fn) in enumerate(sources)}
+    errors.sort(key=lambda entry: source_order.get(entry["source"], 99))
+    # Merge in fixed source order: the result order never depends on completion order.
+    collected: list[dict[str, Any]] = []
+    for name, _fn in sources:
+        collected.extend(results_by_source.get(name, []))
     results = rank_market_results(collected, len(cleaned))
     return {
         "schema": SCHEMA_VERSION,
@@ -1249,8 +1366,15 @@ def extract_zip_safely(
                 target = dest.joinpath(*parts)
                 if os.path.commonpath([str(root_real), str(target.resolve(strict=False))]) != str(root_real):
                     raise ArchiveRejected(f"path escapes extraction root: {sanitize_text(rel, 120)}")
-                with zf.open(info, "r") as src:
-                    content = src.read(max_single + 1)
+                try:
+                    with zf.open(info, "r") as src:
+                        content = src.read(max_single + 1)
+                except Exception as exc:
+                    # Any read-stage failure (BadZipFile, CRC, zlib/lzma/bz2
+                    # decoder errors, truncated data) is an untrusted archive.
+                    raise ArchiveRejected(
+                        f"unreadable archive entry {sanitize_text(rel, 120)}: {sanitize_text(exc, 160)}"
+                    ) from exc
                 if len(content) > max_single or len(content) != info.file_size:
                     raise ArchiveRejected(f"unexpected extracted size for {sanitize_text(rel, 120)}")
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -1529,7 +1653,7 @@ _DOWNLOADER_RE = re.compile(
 )
 _EXEC_AFTER_DOWNLOAD_RE = re.compile(
     r"Invoke-Expression|\biex\b|Start-Process\b|&\s*\$|chmod\s+\+x|\bpowershell(?:\.exe)?\s+-[A-Za-z]*e|"
-    r"python\s+[^\n]{0,80}\.py|sh\s+[^\n]{0,80}\.sh",
+    r"python\s+[^\n]{0,80}\.py|sh\s+[^\n]{0,80}\.sh|\|\s*(?:ba|z|da)?sh\b",
     re.IGNORECASE,
 )
 _INLINE_SCRIPT_RE = re.compile(r"<\s*script\b|javascript\s*:|on[a-z]+\s*=|<iframe\b|<object\b", re.IGNORECASE)
@@ -1583,18 +1707,69 @@ def _finding(fid: str, severity: str, rel: str, line: int | None, message: str, 
     }
 
 
-def _hidden_unicode_pos(text: str) -> tuple[int, int] | None:
+_HIDDEN_UNICODE_CATEGORIES = {"Cf", "Cc", "Co", "Cs"}
+# Invisible characters that are used to spoof or hide instructions stay a hard
+# block; every other format/control character (ANSI escapes, soft hyphen, ZWJ,
+# form feed, DEL, private use) is a review item so legitimate files are not
+# blocked outright. Rule matching strips all of them, so a soft hyphen inside a
+# word still cannot hide an injection.
+_HIDDEN_UNICODE_HIGH = frozenset({
+    0x200B, 0x200C, 0x200E, 0x200F, 0x202A, 0x202B, 0x202C, 0x202D, 0x202E,
+    0x2060, 0x2061, 0x2062, 0x2063, 0x2064, 0x2066, 0x2067, 0x2068, 0x2069,
+    0xFEFF, 0xFFF9, 0xFFFA, 0xFFFB,
+})
+_LINE_SCAN_WINDOW = 4000
+_LINE_SCAN_STEP = 2000
+_LINE_FULL_MATCH_LIMIT = 200_000
+_OVERSIZED_LINE_FINDING_CAP = 20
+
+
+def _hidden_unicode_pos(text: str) -> tuple[int, int, str] | None:
+    """Return (position, codepoint, severity) for the first hidden/control char."""
+    medium: tuple[int, int, str] | None = None
     for i, ch in enumerate(text):
+        if ch in "\n\r\t":
+            continue
         cp = ord(ch)
         if cp == 0xFEFF and i == 0:
             continue
-        if cp in {
-            0x200B, 0x200C, 0x200E, 0x200F, 0x202A, 0x202B, 0x202C, 0x202D, 0x202E,
-            0x2060, 0x2061, 0x2062, 0x2063, 0x2064, 0x2066, 0x2067, 0x2068, 0x2069,
-            0xFEFF, 0xFFF9, 0xFFFA, 0xFFFB,
-        } or 0xE0000 <= cp <= 0xE007F:
-            return i, cp
-    return None
+        if cp in _HIDDEN_UNICODE_HIGH or 0xE0000 <= cp <= 0xE007F:
+            return i, cp, "high"
+        if unicodedata.category(ch) in _HIDDEN_UNICODE_CATEGORIES:
+            if medium is None:
+                medium = (i, cp, "medium")
+    return medium
+
+
+def _normalize_for_rules(text: str) -> str:
+    """Strip hidden/control characters, then NFKC-normalize, before rule matching.
+
+    Newlines and tabs are preserved, so finding line numbers stay exact.
+    """
+    kept = [
+        ch for ch in text
+        if ch in "\n\r\t" or unicodedata.category(ch) not in _HIDDEN_UNICODE_CATEGORIES
+    ]
+    return unicodedata.normalize("NFKC", "".join(kept))
+
+
+def _line_scan_windows(line: str) -> list[str]:
+    """Segments to scan for one line: the whole line, or overlapping windows.
+
+    Lines up to _LINE_FULL_MATCH_LIMIT are matched whole so a long pattern can
+    never straddle a window boundary; only extreme lines are windowed, with an
+    overlap wide enough for the longest rule span.
+    """
+    if len(line) <= _LINE_FULL_MATCH_LIMIT:
+        return [line]
+    windows: list[str] = []
+    start = 0
+    while start < len(line):
+        windows.append(line[start:start + _LINE_SCAN_WINDOW])
+        if start + _LINE_SCAN_WINDOW >= len(line):
+            break
+        start += _LINE_SCAN_STEP
+    return windows
 
 
 def _line_of(text: str, pos: int) -> int:
@@ -1723,56 +1898,82 @@ def audit_directory(root: Path | str) -> dict[str, Any]:
                 continue
 
             text = data.decode("utf-8", "replace")
-            if kind == "active-text" and _INLINE_SCRIPT_RE.search(text):
-                m = _INLINE_SCRIPT_RE.search(text)
+            scan_text = _normalize_for_rules(text)
+            if kind == "active-text" and _INLINE_SCRIPT_RE.search(scan_text):
+                m = _INLINE_SCRIPT_RE.search(scan_text)
                 assert m is not None
-                line = _line_of(text, m.start())
-                findings.append(_finding("inline-active-content", "medium", rel, line, "HTML/SVG/XML contains script, inline event handler, or embedded active content.", _line_text(text, line)))
+                line = _line_of(scan_text, m.start())
+                findings.append(_finding("inline-active-content", "medium", rel, line, "HTML/SVG/XML contains script, inline event handler, or embedded active content.", _line_text(scan_text, line)))
             hidden = _hidden_unicode_pos(text)
             if hidden:
-                pos, cp = hidden
+                pos, cp, hidden_severity = hidden
                 line = _line_of(text, pos)
-                findings.append(_finding("hidden-unicode", "high", rel, line, f"Invisible/bidirectional control U+{cp:04X} detected.", _line_text(text, line)))
+                findings.append(_finding("hidden-unicode", hidden_severity, rel, line, f"Invisible/bidirectional control U+{cp:04X} detected.", _line_text(text, line)))
 
             if kind == "doc":
                 is_skill_md = rel.casefold() == "skill.md"
                 for fid, severity, regex, message in _INJECTION_RULES:
-                    m = regex.search(text)
+                    m = regex.search(scan_text)
                     if not m:
                         continue
                     sev = severity if is_skill_md else ("medium" if severity == "high" else severity)
-                    line = _line_of(text, m.start())
-                    findings.append(_finding(fid, sev, rel, line, message, _line_text(text, line)))
+                    line = _line_of(scan_text, m.start())
+                    findings.append(_finding(fid, sev, rel, line, message, _line_text(scan_text, line)))
                 continue
 
             # Code, config, active text, and unknown text: scan as executable-ish content.
-            lines = text.splitlines()
+            # Split on "\n" only, so line numbers agree with _line_of and with
+            # editors that do not treat U+2028/U+2029 as line breaks.
+            lines = scan_text.split("\n")
             strong_secret_found = False
             weak_secret_found = False
             network_found = False
             downloader_found = False
             exec_after_download_found = False
+            oversized_lines = 0
+            oversized_omitted = 0
             for lineno, line in enumerate(lines, 1):
-                if len(line) > 4000:
-                    line = line[:4000]
+                if len(line) > _LINE_SCAN_WINDOW:
+                    oversized_lines += 1
+                    if oversized_lines <= _OVERSIZED_LINE_FINDING_CAP:
+                        findings.append(_finding(
+                            "oversized-line",
+                            "medium",
+                            rel,
+                            lineno,
+                            f"Line is {len(line)} characters (> {_LINE_SCAN_WINDOW}); it was scanned in full and still needs a complete manual read.",
+                            line[:_LINE_SCAN_WINDOW],
+                        ))
+                    else:
+                        oversized_omitted += 1
                 stripped = line.lstrip()
                 if stripped.startswith("#") and not stripped.startswith("#!"):
                     continue
                 if stripped.startswith("//"):
                     continue
-                if _STRONG_SECRET_RE.search(line):
-                    strong_secret_found = True
-                if _WEAK_SECRET_RE.search(line):
-                    weak_secret_found = True
-                if _NETWORK_RE.search(line):
-                    network_found = True
-                if _DOWNLOADER_RE.search(line):
-                    downloader_found = True
-                if _EXEC_AFTER_DOWNLOAD_RE.search(line):
-                    exec_after_download_found = True
-                for fid, severity, regex, message in _SCRIPT_RULES:
-                    if regex.search(line):
-                        findings.append(_finding(fid, severity, rel, lineno, message, line))
+                for window in _line_scan_windows(line):
+                    if _STRONG_SECRET_RE.search(window):
+                        strong_secret_found = True
+                    if _WEAK_SECRET_RE.search(window):
+                        weak_secret_found = True
+                    if _NETWORK_RE.search(window):
+                        network_found = True
+                    if _DOWNLOADER_RE.search(window):
+                        downloader_found = True
+                    if _EXEC_AFTER_DOWNLOAD_RE.search(window):
+                        exec_after_download_found = True
+                    for fid, severity, regex, message in _SCRIPT_RULES:
+                        if regex.search(window):
+                            findings.append(_finding(fid, severity, rel, lineno, message, window))
+            if oversized_omitted:
+                findings.append(_finding(
+                    "oversized-line",
+                    "medium",
+                    rel,
+                    None,
+                    f"{oversized_omitted} further overlong line(s) in this file were not listed individually; read the whole file.",
+                    "Review the complete file before any use.",
+                ))
             if strong_secret_found and network_found:
                 findings.append(_finding("exfil-shape", "high", rel, None, "The same code file combines credential/key material access with network capability.", "Review the complete file before any use."))
             elif weak_secret_found and network_found:
@@ -1788,7 +1989,7 @@ def audit_directory(root: Path | str) -> dict[str, Any]:
     for f in findings:
         key = (f["id"], f["file"])
         counts_per_rule[key] = counts_per_rule.get(key, 0) + 1
-        if counts_per_rule[key] <= 3:
+        if counts_per_rule[key] <= 3 or f["id"] == "oversized-line":
             deduped.append(f)
     findings = deduped
     counts = {"critical": 0, "high": 0, "medium": 0, "low": 0}
@@ -1902,6 +2103,33 @@ def _audit_add(audit: dict[str, Any], finding: dict[str, Any]) -> None:
     audit["verdict"] = "BLOCK" if (c["critical"] or c["high"]) else ("REVIEW" if c["medium"] else "CLEAN")
 
 
+def _integrity_candidates(rel: str, include_subpath: str | None) -> list[str]:
+    """Paths to try for a publisher-declared file, mirroring extraction normalization."""
+    parts = [p for p in str(rel).replace("\\", "/").split("/") if p not in ("", ".")]
+    out: list[str] = ["/".join(parts)] if parts else [str(rel)]
+    if len(parts) > 1:
+        out.append("/".join(parts[1:]))  # single outer directory stripped by the extractor
+    if include_subpath:
+        sub = [p for p in str(include_subpath).replace("\\", "/").split("/") if p not in ("", ".")]
+        if sub and len(parts) > len(sub) and parts[: len(sub)] == sub:
+            out.append("/".join(parts[len(sub):]))
+    return out
+
+
+def _match_integrity_row(
+    files: dict[str, dict[str, Any]], rel: str, include_subpath: str | None
+) -> dict[str, Any] | None:
+    for candidate in _integrity_candidates(rel, include_subpath):
+        row = files.get(candidate)
+        if row is not None:
+            return row
+    lowered = str(rel).replace("\\", "/").casefold()
+    suffix_hits = [key for key in files if key.casefold() == lowered or key.casefold().endswith("/" + lowered)]
+    if len(suffix_hits) == 1:
+        return files[suffix_hits[0]]
+    return None
+
+
 def _stage_and_audit(
     *,
     candidate_id: str,
@@ -1919,7 +2147,10 @@ def _stage_and_audit(
     record_dir = quarantine_root() / candidate_id
     if record_dir.exists():
         raise ScoutError(f"candidate record already exists: {candidate_id}")
-    record_dir.mkdir(parents=True, exist_ok=False)
+    # The quarantine root itself is created private too; a leaf-only mode would
+    # leave the parent directory world-readable on POSIX.
+    quarantine_root().mkdir(parents=True, exist_ok=True, mode=0o700)
+    record_dir.mkdir(parents=True, exist_ok=False, mode=0o700)
     skill_dir = record_dir / "skill"
     try:
         extract_zip_safely(archive, skill_dir, include_subpath=include_subpath)
@@ -1936,17 +2167,17 @@ def _stage_and_audit(
         }
         audit["files"] = merged_files
         integrity_status = "not_provided"
+        checked = 0
         if integrity_pairs:
             mismatches: list[str] = []
-            checked = 0
             for rel, expected in integrity_pairs:
                 if not expected:
                     continue
                 checked += 1
-                row = merged_files.get(rel)
+                row = _match_integrity_row(merged_files, rel, include_subpath)
                 if row is None or row["sha256"].lower() != expected.lower():
                     mismatches.append(rel)
-            integrity_status = "verified" if not mismatches else "mismatch"
+            integrity_status = "ok" if not mismatches else "mismatch"
             if mismatches:
                 _audit_add(
                     audit,
@@ -1982,7 +2213,7 @@ def _stage_and_audit(
             "report_path": str((record_dir / "report.json").resolve()),
             "archive_sha256": _sha256_bytes(archive),
             "archive_bytes": len(archive),
-            "integrity": {"status": integrity_status, "files_checked": len(integrity_pairs or [])},
+            "integrity": {"status": integrity_status, "files_checked": checked},
             "skill": {
                 **skill_extra,
                 "name": sanitize_text(meta.get("name") or skill_extra.get("slug") or candidate_id, 100),
@@ -2058,7 +2289,10 @@ def inspect_clawhub(owner: str, slug: str, version: str | None = None, *, thresh
     if version is not None and not _SAFE_VERSION_RE.fullmatch(version):
         raise ScoutError("invalid ClawHub version")
     q = urllib.parse.urlencode({"ownerHandle": owner})
-    detail = http_get_json(f"{CLAWHUB_BASE}/api/v1/skills/{urllib.parse.quote(slug)}?{q}")
+    detail = http_get_json(
+        f"{CLAWHUB_BASE}/api/v1/skills/{urllib.parse.quote(slug)}?{q}",
+        allowed_hosts=CLAWHUB_HOSTS,
+    )
     if not isinstance(detail, dict):
         raise HttpError("unexpected ClawHub detail response")
     actual_owner = sanitize_text((detail.get("owner") or {}).get("handle"), 80)
@@ -2075,18 +2309,25 @@ def inspect_clawhub(owner: str, slug: str, version: str | None = None, *, thresh
     scan_data: Any = None
     try:
         version_data = http_get_json(
-            f"{CLAWHUB_BASE}/api/v1/skills/{urllib.parse.quote(slug)}/versions/{urllib.parse.quote(ver)}?{q}"
+            f"{CLAWHUB_BASE}/api/v1/skills/{urllib.parse.quote(slug)}/versions/{urllib.parse.quote(ver)}?{q}",
+            allowed_hosts=CLAWHUB_HOSTS,
         )
     except HttpError:
         version_data = None
     try:
         scan_data = http_get_json(
-            f"{CLAWHUB_BASE}/api/v1/skills/{urllib.parse.quote(slug)}/scan?{q}&version={urllib.parse.quote(ver)}"
+            f"{CLAWHUB_BASE}/api/v1/skills/{urllib.parse.quote(slug)}/scan?{q}&version={urllib.parse.quote(ver)}",
+            allowed_hosts=CLAWHUB_HOSTS,
         )
     except HttpError:
         scan_data = None
     dl_params = urllib.parse.urlencode({"slug": slug, "ownerHandle": owner, "version": ver})
-    archive, _, hdrs = http_get(f"{CLAWHUB_BASE}/api/v1/download?{dl_params}", max_bytes=MAX_ARCHIVE_BYTES, accept="application/zip,*/*")
+    archive, _, hdrs = http_get(
+        f"{CLAWHUB_BASE}/api/v1/download?{dl_params}",
+        max_bytes=MAX_ARCHIVE_BYTES,
+        accept="application/zip,*/*",
+        allowed_hosts=CLAWHUB_HOSTS,
+    )
     if not zipfile.is_zipfile(io.BytesIO(archive)):
         raise ArchiveRejected("ClawHub download was not a ZIP archive (possibly GitHub handoff JSON); refusing to stage")
     cid = _new_candidate_id(f"clawhub-{owner}-{slug}-{ver}")
@@ -2133,13 +2374,14 @@ def _github_repo_and_commit(owner: str, repo: str, ref: str | None) -> tuple[dic
     owner = _safe_owner(owner)
     repo = _safe_part(repo, "GitHub repository")
     headers_accept = "application/vnd.github+json"
-    meta = http_get_json(f"{GITHUB_API}/repos/{owner}/{repo}", accept=headers_accept)
+    meta = http_get_json(f"{GITHUB_API}/repos/{owner}/{repo}", accept=headers_accept, allowed_hosts=GITHUB_API_HOSTS)
     if not isinstance(meta, dict) or meta.get("full_name", "").casefold() != f"{owner}/{repo}".casefold():
         raise ScoutError("GitHub repository metadata mismatch")
     use_ref = ref or sanitize_text(meta.get("default_branch") or "main", 120)
     commit = http_get_json(
         f"{GITHUB_API}/repos/{owner}/{repo}/commits/{urllib.parse.quote(use_ref, safe='')}",
         accept=headers_accept,
+        allowed_hosts=GITHUB_API_HOSTS,
     )
     sha = sanitize_text((commit.get("sha") if isinstance(commit, dict) else ""), 64)
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
@@ -2167,7 +2409,9 @@ def inspect_github(
     if subpath:
         subpath = "/".join(_safe_path_parts(subpath))
     archive_url = f"{CODELOAD}/{owner}/{repo}/zip/{sha}"
-    archive, _, _ = http_get(archive_url, max_bytes=MAX_ARCHIVE_BYTES, accept="application/zip,*/*")
+    archive, _, _ = http_get(
+        archive_url, max_bytes=MAX_ARCHIVE_BYTES, accept="application/zip,*/*", allowed_hosts=CODELOAD_HOSTS
+    )
     if not zipfile.is_zipfile(io.BytesIO(archive)):
         raise ArchiveRejected("GitHub codeload response was not a ZIP archive")
     cid = _new_candidate_id(f"github-{owner}-{repo}" + (f"-{Path(subpath).name}" if subpath else ""))
@@ -2215,6 +2459,7 @@ def _resolve_skills_sh_path(owner: str, repo: str, skill_id: str) -> tuple[str, 
     tree = http_get_json(
         f"{GITHUB_API}/repos/{owner}/{repo}/git/trees/{sha}?recursive=1",
         accept="application/vnd.github+json",
+        allowed_hosts=GITHUB_API_HOSTS,
     )
     if not isinstance(tree, dict):
         raise ScoutError("unexpected GitHub tree response")
@@ -2244,7 +2489,10 @@ def _resolve_skills_sh_path(owner: str, repo: str, skill_id: str) -> tuple[str, 
 
 def _skills_sh_install_count(skill_name: str, sid: str) -> int | None:
     try:
-        data = http_get_json(f"{SKILLS_SH_BASE}/api/search?q={urllib.parse.quote(skill_name)}")
+        data = http_get_json(
+            f"{SKILLS_SH_BASE}/api/search?q={urllib.parse.quote(skill_name)}",
+            allowed_hosts=SKILLS_SH_HOSTS,
+        )
     except HttpError:
         return None
     for row in (data.get("skills") or []) if isinstance(data, dict) else []:
@@ -2287,7 +2535,7 @@ def inspect_skills_sh(sid: str, *, thresholds: dict[str, Any] | None = None) -> 
 
 def inspect_skillpie(normalized_name: str, *, thresholds: dict[str, Any] | None = None) -> dict[str, Any]:
     name = _safe_part(normalized_name, "SkillPie normalized name")
-    skillpie_hosts = {"skillpie.cn", "www.skillpie.cn"}
+    skillpie_hosts = SKILLPIE_HOSTS
     data = http_get_json(
         f"{SKILLPIE_BASE}/api/skills/by-normalized-name/{urllib.parse.quote(name)}",
         allowed_hosts=skillpie_hosts,
@@ -2391,6 +2639,12 @@ def load_candidate_report(candidate_id: str) -> dict[str, Any]:
     return report
 
 
+def _normalize_review_path(value: str) -> str:
+    """Normalize a reviewed-files path for comparison only (never for display)."""
+    text = str(value).replace("\\", "/").strip()
+    return re.sub(r"^(?:\./)+", "", text)
+
+
 def activate_candidate(
     candidate_id: str,
     reviewed_files: list[str],
@@ -2433,15 +2687,23 @@ def activate_candidate(
         raise GateError("static audit BLOCK; cannot activate: " + "; ".join(highs[:6]))
     if verdict == "REVIEW" and not acknowledge_review:
         raise GateError("static audit returned REVIEW; read the findings and rerun activate with --acknowledge-review after manual review")
-    reviewed = {str(p).replace("\\", "/").strip().lstrip("./") for p in reviewed_files if str(p).strip()}
-    required = {"SKILL.md"} | {
-        rel for rel, info in fresh_audit.get("files", {}).items()
-        if info.get("kind") in ("code", "active-text", "config")
-    }
-    missing = sorted(required - reviewed)
+    reviewed_raw = [str(p) for p in reviewed_files if str(p).strip()]
+    reviewed: dict[str, str] = {}
+    for original in reviewed_raw:
+        reviewed.setdefault(_normalize_review_path(original).casefold(), original)
+    audit_files = fresh_audit.get("files", {}) if isinstance(fresh_audit.get("files"), dict) else {}
+    required: dict[str, str] = {_normalize_review_path("SKILL.md").casefold(): "SKILL.md"}
+    for rel, info in audit_files.items():
+        if (info or {}).get("kind") in ("code", "active-text", "config", "text"):
+            required.setdefault(_normalize_review_path(rel).casefold(), rel)
+    missing = sorted(display for key, display in required.items() if key not in reviewed)
     if missing:
-        raise GateError("manual review must cover SKILL.md and every code/active-text/config file; missing: " + ", ".join(missing))
-    extra = sorted(reviewed - set(fresh_audit.get("files", {})))
+        raise GateError(
+            "manual review must cover SKILL.md and every code/active-text/config/text file; missing: "
+            + ", ".join(missing)
+        )
+    file_keys = {_normalize_review_path(rel).casefold() for rel in audit_files}
+    extra = sorted(original for key, original in reviewed.items() if key not in file_keys)
     if extra:
         raise GateError("reviewed-files contains unknown paths: " + ", ".join(extra))
     notes_clean = sanitize_text(notes, 2000)
@@ -2462,6 +2724,7 @@ def activate_candidate(
         "status": "active_temp",
         "scope": scope,
         "long_stay": bool(long_stay),
+        "reactivated": bool((rec / "activation.json").exists()),
         "candidate_id": candidate_id,
         "skill_name": sanitize_text(skill_meta.get("name") or candidate_id, 100),
         "description": description,
@@ -2473,7 +2736,7 @@ def activate_candidate(
         "audit_verdict": verdict,
         "audit_counts": fresh_audit["counts"],
         "review": {
-            "reviewed_files": sorted(reviewed),
+            "reviewed_files": sorted({_normalize_review_path(p) for p in reviewed_raw}),
             "notes": notes_clean,
             "review_acknowledged": bool(acknowledge_review and verdict == "REVIEW"),
             "attestation": "manual review supplied by the calling agent; verify it yourself before relying on it",
@@ -2486,32 +2749,106 @@ def activate_candidate(
     return activation
 
 
-def cleanup_candidate(candidate_id: str) -> dict[str, Any]:
+def _activation_status(rec: Path) -> str | None:
+    """Status of a candidate's activation.json.
+
+    Returns "unknown" when the file exists but cannot be read or parsed, so
+    callers treat it conservatively as still in use; a missing file is None.
+    """
+    path = rec / "activation.json"
+    if path.is_symlink():
+        return "unknown"
+    try:
+        if not path.is_file():
+            return None
+        data = _json_load(path)
+    except (OSError, ValueError):
+        return "unknown"
+    status = data.get("status") if isinstance(data, dict) else None
+    return status if isinstance(status, str) else "unknown"
+
+
+def _is_in_use(status: str | None) -> bool:
+    return status in ("active_temp", "unknown")
+
+
+def _active_temp_candidates(qroot: Path) -> list[str]:
+    out: list[str] = []
+    if not qroot.is_dir():
+        return out
+    for child in sorted(qroot.iterdir()):
+        if child.is_symlink() or not child.is_dir():
+            continue
+        if _is_in_use(_activation_status(child)):
+            out.append(child.name)
+    return out
+
+
+def cleanup_candidate(candidate_id: str, *, force: bool = False) -> dict[str, Any]:
+    qroot = quarantine_root()
+    if qroot.is_symlink():
+        raise ScoutError("refusing to clean a symlinked quarantine root")
     rec = _candidate_dir(candidate_id)
     if rec.is_symlink():
         raise ScoutError("refusing to clean a symlinked candidate directory")
     if not rec.exists():
-        return {"candidate_id": candidate_id, "removed": False, "reason": "not found"}
-    if not rec.is_dir() or rec.parent != quarantine_root().resolve():
+        return {
+            "candidate_id": candidate_id,
+            "status": "not_found",
+            "removed": False,
+            "reason": "not found",
+            "installed_skills_touched": False,
+        }
+    if not rec.is_dir() or rec.parent != qroot.resolve():
         raise ScoutError("refusing to clean outside quarantine")
+    if not force and _is_in_use(_activation_status(rec)):
+        raise ScoutError(
+            f"candidate {candidate_id} has an active (or unreadable) temporary activation; "
+            "use the plugin tool or pass --force to remove it anyway"
+        )
     shutil.rmtree(rec)
-    return {"candidate_id": candidate_id, "removed": True, "installed_skills_touched": False}
+    return {
+        "candidate_id": candidate_id,
+        "status": "removed",
+        "removed": True,
+        "installed_skills_touched": False,
+    }
 
 
-def cleanup_all() -> dict[str, Any]:
+def cleanup_all(*, skip_active: bool = False, force: bool = False, retain: list[str] | None = None) -> dict[str, Any]:
     qroot = quarantine_root()
     if qroot.is_symlink():
         raise ScoutError("refusing to clean a symlinked quarantine root")
     if not qroot.exists():
-        return {"removed": 0, "installed_skills_touched": False}
-    removed = 0
-    for child in list(qroot.iterdir()):
+        return {"status": "clean", "removed": [], "skipped_active": [], "removed_count": 0, "installed_skills_touched": False}
+    active = _active_temp_candidates(qroot)
+    if active and not skip_active and not force:
+        raise ScoutError(
+            "quarantine holds active temporary activations: " + ", ".join(active)
+            + "; clean them through the plugin tool or pass --skip-active / --force"
+        )
+    # Ids the host still references are protected even when their activation
+    # file is missing or unreadable.
+    protected = set(active) | {str(item) for item in (retain or []) if str(item).strip()}
+    removed: list[str] = []
+    skipped_active: list[str] = []
+    for child in sorted(qroot.iterdir()):
         if child.is_symlink():
             raise ScoutError(f"refusing to clean symlink inside quarantine: {child.name}")
-        if child.is_dir():
-            shutil.rmtree(child)
-            removed += 1
-    return {"removed": removed, "installed_skills_touched": False}
+        if not child.is_dir():
+            continue
+        if not force and child.name in protected:
+            skipped_active.append(child.name)
+            continue
+        shutil.rmtree(child)
+        removed.append(child.name)
+    return {
+        "status": "cleaned",
+        "removed": removed,
+        "skipped_active": skipped_active,
+        "removed_count": len(removed),
+        "installed_skills_touched": False,
+    }
 
 
 def list_candidates() -> list[dict[str, Any]]:
@@ -2651,6 +2988,28 @@ def _format_audit_text(audit: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _json_string_list(value: str | None, flag: str) -> list[str]:
+    """Parse a JSON array of strings passed on the command line."""
+    if not value:
+        return []
+    try:
+        data = json.loads(value)
+    except ValueError as exc:
+        raise ScoutError(f"{flag} expects a JSON array of strings") from exc
+    if not isinstance(data, list) or any(not isinstance(item, str) for item in data):
+        raise ScoutError(f"{flag} expects a JSON array of strings")
+    return data
+
+
+def _reviewed_files_arg(as_json: str | None, comma_separated: str | None) -> list[str]:
+    """Reviewed paths from --reviewed-files-json (preferred) or the legacy comma list."""
+    if as_json:
+        return [item for item in _json_string_list(as_json, "--reviewed-files-json") if item.strip()]
+    if comma_separated:
+        return [item for item in comma_separated.split(",") if item.strip()]
+    raise ScoutError("activate requires --reviewed-files or --reviewed-files-json")
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="skill_scout.py",
@@ -2688,7 +3047,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     pv = sub.add_parser("activate", help="Record manual review and activate a qualifying candidate temporarily (single-task by default)")
     pv.add_argument("candidate_id")
-    pv.add_argument("--reviewed-files", required=True, help="comma-separated relative paths actually reviewed; must include SKILL.md and all code")
+    pv.add_argument("--reviewed-files", default=None, help="comma-separated relative paths actually reviewed; must include SKILL.md and all code/active-text/config/text files")
+    pv.add_argument("--reviewed-files-json", default=None, help="JSON array of reviewed relative paths; use this when a path contains a comma")
     pv.add_argument("--notes", required=True, help="at least 20 characters on what the code does and why it is acceptable for this task")
     pv.add_argument("--acknowledge-review", action="store_true", help="required when static audit verdict is REVIEW; not allowed to bypass BLOCK")
     pv.add_argument("--long-stay", action="store_true", help="record a session-scoped long-stay temporary activation; the plugin enables this only when long-stay mode is on")
@@ -2697,6 +3057,9 @@ def build_parser() -> argparse.ArgumentParser:
     pc = sub.add_parser("cleanup", help="Remove a quarantined candidate (never touches installed skill roots)")
     pc.add_argument("candidate_id", nargs="?")
     pc.add_argument("--all", action="store_true")
+    pc.add_argument("--skip-active", action="store_true", help="with --all: keep candidates that still hold an active temporary activation")
+    pc.add_argument("--force", action="store_true", help="remove even when the candidate holds an active temporary activation")
+    pc.add_argument("--retain", default=None, help="with --all: JSON array of candidate ids the host still references; they are kept unless --force")
     pc.add_argument("--json", action="store_true")
 
     pl = sub.add_parser("list", help="List quarantined candidates and temporary activation state")
@@ -2734,9 +3097,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "search":
             data = search_markets(
                 args.query,
-                limit=args.limit,
+                limit=max(1, min(20, int(args.limit))),
                 thresholds=_threshold_args(args),
-                max_results=max(1, args.max_results),
+                max_results=max(1, min(80, int(args.max_results))),
             )
             if args.json:
                 _print_json(data)
@@ -2766,7 +3129,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(_format_audit_text(audit))
             return 0
         if args.command == "activate":
-            reviewed = [x for x in args.reviewed_files.split(",") if x.strip()]
+            reviewed = _reviewed_files_arg(args.reviewed_files_json, args.reviewed_files)
             activation = activate_candidate(
                 args.candidate_id,
                 reviewed,
@@ -2789,7 +3152,14 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "cleanup":
             if bool(args.all) == bool(args.candidate_id):
                 raise ScoutError("cleanup requires either a candidate_id or --all (not both)")
-            result = cleanup_all() if args.all else cleanup_candidate(str(args.candidate_id))
+            if args.all:
+                result = cleanup_all(
+                    skip_active=bool(args.skip_active),
+                    force=bool(args.force),
+                    retain=_json_string_list(args.retain, "--retain"),
+                )
+            else:
+                result = cleanup_candidate(str(args.candidate_id), force=bool(args.force))
             if args.json:
                 _print_json(result)
             else:
@@ -2819,6 +3189,13 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(f"ERROR: {exc}", file=sys.stderr)
         return 4
+    except Exception as exc:  # last-resort guard: never leak a raw traceback to the host
+        message = f"{type(exc).__name__}: {sanitize_text(exc, 400)}"
+        if getattr(args, "json", False):
+            _print_json({"error": "internal-error", "message": message})
+        else:
+            print(f"ERROR: internal-error: {message}", file=sys.stderr)
+        return 5
 
 
 if __name__ == "__main__":

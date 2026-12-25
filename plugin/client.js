@@ -4,7 +4,7 @@ window.__ModuleLoader__.load({
     const React = require("react");
     const h = React.createElement;
 
-    const PLUGIN_VERSION = "1.7.3";
+    const PLUGIN_VERSION = "1.7.4";
     const SECTION_ID = "skill-scout";
     const TURN_SKILLS_CHANNEL = "/dsh-skill-scout-turn-skills";
     const RECOMMENDED = Object.freeze({ minDownloads: 1000, minStars: 20 });
@@ -61,6 +61,7 @@ window.__ModuleLoader__.load({
         inSync: "已与宿主配置同步",
         saved: "已保存，工具与提示词已应用新设置",
         saveFailed: "保存未确认写入，配置没有生效；草稿已保留，可重试。",
+        savePartial: "部分设置已生效（{fields}），其余未写入；草稿已保留，可重试。",
         invalid: "请输入 {min}–{max} 的整数",
         invalidFix: "请先修正标红的字段再保存。",
         footerNote: "保存后立即应用到工具校验、提示词与后台清理；已隔离候选和已安装技能不会被改动。",
@@ -126,13 +127,14 @@ window.__ModuleLoader__.load({
         detailMissing: "找不到这条临时技能记录。",
         detailLoading: "正在读取技能简介…",
         detailReadOnly: "当前无法读取技能简介。",
+        detailGone: "该临时技能记录已不存在（可能已清理，或所属会话已删除）。",
         detailExternalNote: "原技能页面在新窗口打开，内容属于外部来源。",
         workspaceTitle: "技能侦察",
         workspaceSubtitle: "查看临时技能简介与推荐准入设置。",
         workspaceBack: "返回对话",
         workspaceRefresh: "刷新",
         historyTitle: "临时技能调用历史",
-        historyHelp: "按「工作区 → 会话 → 技能记录」逐级浏览。历史来自本机临时技能激活记录，最多 200 条；仅包含技能元数据与工作区/会话标签，不包含原始任务文本。搜索会跨全部工作区查找；打开简介复用技能前仍会重新走审计与激活流程。",
+        historyHelp: "按「工作区 → 会话 → 技能记录」逐级浏览。历史来自本机临时技能激活记录，最多 200 条；账本只保存技能元数据，不保存原始任务文本，但会显示宿主提供的会话标题（可能由首条消息生成）与工作区路径。搜索会跨全部工作区查找；打开简介复用技能前仍会重新走审计与激活流程。",
         historyHelpAria: "临时技能调用历史说明",
         historySearchPlaceholder: "搜索技能、来源、简介、会话或工作区…",
         historySearchAria: "搜索临时技能调用历史",
@@ -148,17 +150,16 @@ window.__ModuleLoader__.load({
         historySingle: "单次临时",
         historyOpenHint: "打开这条技能的简介",
         historyRefresh: "刷新历史",
+        historyRefreshing: "刷新中…",
         historySource: "来源",
         historyUnassignedWorkspace: "未归属工作区",
         historySessionFallback: "会话 {id}",
         historyUnknownSession: "未知会话",
-        historyWorkspacePathAria: "工作区路径",
         historyWorkspaceFolderMeta: "{sessions} 个会话 · {records} 条记录",
         historySessionFolderMeta: "{records} 条记录",
         historySessionActiveMeta: "{active} 条使用中",
         historyBreadcrumbAria: "历史浏览路径",
         historyBreadcrumbRoot: "全部工作区",
-        historyFolderAria: "打开文件夹：{name}",
         historySearchContext: "搜索结果 · 全部工作区",
       },
       en: {
@@ -201,6 +202,7 @@ window.__ModuleLoader__.load({
         inSync: "Synced with host configuration",
         saved: "Saved. Tools and guidance now use the new settings.",
         saveFailed: "Save was not confirmed; configuration did not change. Your draft is kept for retry.",
+        savePartial: "Some settings took effect ({fields}); the rest were not written. Your draft is kept for retry.",
         invalid: "Enter a whole number from {min} to {max}",
         invalidFix: "Fix the highlighted fields before saving.",
         footerNote: "Saving applies immediately to tool validation, prompts and background cleanup; quarantined candidates and installed skills are untouched.",
@@ -266,13 +268,14 @@ window.__ModuleLoader__.load({
         detailMissing: "This temporary skill record could not be found.",
         detailLoading: "Reading skill details…",
         detailReadOnly: "Skill details are currently unavailable.",
+        detailGone: "This temporary skill record no longer exists (it may have been cleaned up, or its session was deleted).",
         detailExternalNote: "The original skill page opens in a new window and is external content.",
         workspaceTitle: "Skill Scout",
         workspaceSubtitle: "Inspect temporary skill details and recommendation settings.",
         workspaceBack: "Back to conversation",
         workspaceRefresh: "Refresh",
         historyTitle: "Temporary skill history",
-        historyHelp: "Browse local temporary skill records as Workspace → Session → skill record. History keeps up to 200 entries and includes only skill metadata plus workspace/session labels—never raw task text. Search looks across all workspaces; opening a skill for reuse still goes through audit and activation again.",
+        historyHelp: "Browse local temporary skill records as Workspace → Session → skill record. History keeps up to 200 entries; the ledger stores skill metadata only and never raw task text, but it does show the session title supplied by the host (which may be generated from the first message) and the workspace path. Search looks across all workspaces; opening a skill for reuse still goes through audit and activation again.",
         historyHelpAria: "About temporary skill history",
         historySearchPlaceholder: "Search skill, source, description, session or workspace…",
         historySearchAria: "Search temporary skill history",
@@ -288,17 +291,16 @@ window.__ModuleLoader__.load({
         historySingle: "Single-use",
         historyOpenHint: "Open this skill's details",
         historyRefresh: "Refresh history",
+        historyRefreshing: "Refreshing…",
         historySource: "Source",
         historyUnassignedWorkspace: "No workspace",
         historySessionFallback: "Session {id}",
         historyUnknownSession: "Unknown session",
-        historyWorkspacePathAria: "Workspace path",
         historyWorkspaceFolderMeta: "{sessions} sessions · {records} records",
         historySessionFolderMeta: "{records} records",
         historySessionActiveMeta: "{active} in use",
         historyBreadcrumbAria: "History path",
         historyBreadcrumbRoot: "All workspaces",
-        historyFolderAria: "Open folder: {name}",
         historySearchContext: "Search results · all workspaces",
       },
     };
@@ -599,6 +601,7 @@ window.__ModuleLoader__.load({
       .dsc-history-search { flex: 1 1 220px; min-width: 0; height: 38px; padding: 0 12px; border: 1px solid var(--dsc-strong-line); border-radius: 10px; background: var(--dsw-alias-bg-base, transparent); color: var(--dsc-text); font-size: 12px; outline: none; transition: border-color .18s ease, box-shadow .18s ease; }
       .dsc-history-search:focus-visible { border-color: var(--dsw-alias-brand-primary, currentColor); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-brand-primary, #d99a2b) 22%, transparent); }
       .dsc-history-count { font-size: 11px; color: var(--dsc-muted); white-space: nowrap; }
+      .dsc-sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
       .dsc-history-breadcrumb { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; min-width: 0; font-size: 11px; line-height: 1.5; color: var(--dsc-muted); }
       .dsc-history-crumb { max-width: min(100%, 340px); padding: 3px 7px; border: 0; border-radius: 6px; background: transparent; color: inherit; cursor: pointer; font: inherit; line-height: 1.45; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: background .16s ease, color .16s ease; }
       .dsc-history-crumb:hover { color: var(--dsc-text); background: var(--dsw-alias-bg-layer-2, transparent); }
@@ -677,6 +680,11 @@ window.__ModuleLoader__.load({
         .dsc-folder-row:nth-child(4) { animation-delay: 105ms; }
         .dsc-skeleton { animation: dsc-spin .9s linear infinite; }
       }
+      @media (prefers-reduced-motion: reduce) {
+        .dsc-button, .dsc-version, .dsc-folder-row, .dsc-history-row, .dsc-folder-chevron, .dsc-switch-track, .dsc-switch-track::after, .dsc-help-tooltip { transition: none; }
+        .dsc-button:hover:not(:disabled), .dsc-button:active:not(:disabled), .dsc-version:hover, .dsc-folder-row:hover, .dsc-folder-row:focus-visible, .dsc-history-row:hover, .dsc-history-row:focus-visible, .dsc-folder-row:hover .dsc-folder-chevron, .dsc-folder-row:focus-visible .dsc-folder-chevron, .dsc-switch input:checked + .dsc-switch-track::after { transform: none; }
+        .dsc-root > *, .dsc-root > .dsc-hero, .dsc-hero::after, .dsc-state[data-live="true"] .dsc-dot, .dsc-preview-note[data-tone="warn"], .dsc-feedback[data-tone="success"], .dsc-modal-backdrop, .dsc-modal, .dsc-help-tooltip, .dsc-folder-row, .dsc-skeleton, .dsc-button-primary:hover:not(:disabled)::after { animation: none; }
+      }
       @keyframes dsc-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
       @keyframes dsc-spin { to { transform: rotate(360deg); } }
       @keyframes dsc-hero-glow { from { background-position: 0% 50%; } to { background-position: 100% 50%; } }
@@ -728,6 +736,97 @@ window.__ModuleLoader__.load({
     }
     function getTailRevision() {
       return tailEvents.revision;
+    }
+
+    // One shared timer for every TTL-driven refresh: components only ask for a
+    // wake-up and the earliest due time wins, so overlapping panels cannot
+    // multiply timers or re-enter loading.
+    const tailScheduler = { timer: undefined, dueAt: Infinity, usesWindow: false };
+    function clearTailRefresh() {
+      if (tailScheduler.timer !== undefined) {
+        try {
+          if (tailScheduler.usesWindow && typeof window !== "undefined" && typeof window.clearTimeout === "function") window.clearTimeout(tailScheduler.timer);
+          else clearTimeout(tailScheduler.timer);
+        } catch {}
+        tailScheduler.timer = undefined;
+      }
+      tailScheduler.dueAt = Infinity;
+    }
+    function requestTailRefresh(delayMs) {
+      const delay = typeof delayMs === "number" && Number.isFinite(delayMs) ? Math.max(0, Math.round(delayMs)) : NaN;
+      if (!Number.isFinite(delay)) return undefined;
+      const dueAt = Date.now() + delay;
+      if (tailScheduler.timer !== undefined && dueAt >= tailScheduler.dueAt) return tailScheduler.dueAt;
+      clearTailRefresh();
+      const usesWindow = typeof window !== "undefined" && typeof window.setTimeout === "function";
+      const fire = () => {
+        tailScheduler.timer = undefined;
+        tailScheduler.dueAt = Infinity;
+        bumpTailRevision();
+      };
+      tailScheduler.usesWindow = usesWindow;
+      tailScheduler.dueAt = dueAt;
+      tailScheduler.timer = usesWindow ? window.setTimeout(fire, delay) : setTimeout(fire, delay);
+      try {
+        if (tailScheduler.timer && typeof tailScheduler.timer.unref === "function") tailScheduler.timer.unref();
+      } catch {}
+      return dueAt;
+    }
+
+    // Instance-scoped DOM ids: React.useId when the host React provides it,
+    // otherwise a module-level counter keeps every mounted copy unique.
+    let instanceIdCounter = 0;
+    function useInstanceSuffix() {
+      const generated = typeof React.useId === "function" ? React.useId() : undefined;
+      const fallback = React.useRef(null);
+      if (!fallback.current) {
+        instanceIdCounter += 1;
+        fallback.current = "i" + instanceIdCounter;
+      }
+      const raw = generated === undefined || generated === null || String(generated) === "" ? "" : String(generated);
+      // The counter is always appended, so two ids that differ only in stripped
+      // punctuation can never collapse into the same DOM id.
+      const cleaned = raw.replace(/[^A-Za-z0-9_-]/g, "");
+      return cleaned ? cleaned + "-" + fallback.current : fallback.current;
+    }
+    function useDomId(prefix) {
+      const suffix = useInstanceSuffix();
+      return prefix ? prefix + "-" + suffix : suffix;
+    }
+
+    // Styles live in <head> and are never removed on unmount, so a remount
+    // (settings ↔ workspace, panel switch) cannot flash unstyled content.
+    const sharedStyles = new Map();
+    function ensureSharedStyle(id, css) {
+      if (typeof id !== "string" || !id) return null;
+      const doc = typeof document !== "undefined" ? document : null;
+      const head = doc && doc.head ? doc.head : null;
+      if (!head || typeof doc.createElement !== "function") return null;
+      let entry = sharedStyles.get(id);
+      if (!entry) {
+        let element = null;
+        try {
+          element = typeof head.querySelector === "function" ? head.querySelector('style[data-dsc-style="' + id + '"]') : null;
+        } catch { element = null; }
+        if (!element) {
+          element = doc.createElement("style");
+          if (typeof element.setAttribute === "function") element.setAttribute("data-dsc-style", id);
+          element.textContent = typeof css === "string" ? css : "";
+          head.appendChild(element);
+        }
+        entry = { count: 0, element };
+        sharedStyles.set(id, entry);
+      }
+      entry.count += 1;
+      return entry.element;
+    }
+    function useSharedStyle(id, css) {
+      // Inject during render as well: an effect runs after paint and would leave
+      // the first frame unstyled.
+      ensureSharedStyle(id, css);
+      React.useEffect(() => {
+        ensureSharedStyle(id, css);
+      }, [id, css]);
     }
 
     const detailStore = { detail: null, listeners: new Set() };
@@ -799,7 +898,7 @@ window.__ModuleLoader__.load({
       if (!Number.isFinite(next)) return undefined;
       // Wake right after the expected cleanup, then retry gently while a running
       // session or another active reference legitimately delays reclamation.
-      return next > nowMs ? Math.min(60_000, Math.max(1000, next - nowMs + 1500)) : 30_000;
+      return next > nowMs ? Math.min(300_000, Math.max(1000, next - nowMs + 1500)) : 60_000;
     }
 
     let ReactDOM = null;
@@ -868,9 +967,10 @@ window.__ModuleLoader__.load({
         };
       }, [tip]);
 
+      const generatedTipId = useDomId("dsc-help-tooltip");
       const Wrapper = props.wrapper || "span";
       const TitleTag = props.titleTag || "span";
-      const tipId = props.tipId || "dsc-help-tooltip";
+      const tipId = props.tipId || generatedTipId;
       const trigger = h(Wrapper, {
         className: "dsc-help-title" + (props.className ? " " + props.className : ""),
         tabIndex: 0,
@@ -960,6 +1060,16 @@ window.__ModuleLoader__.load({
         letter-spacing: .02em;
       }
       .dsc-tt-error { flex: none; font-size: 11px; color: var(--dsw-alias-state-error-primary, inherit); }
+      .dsc-tt-menu-wrap {
+        position: fixed;
+        z-index: 2147483000;
+        display: grid;
+        gap: 3px;
+        width: max-content;
+        min-width: 208px;
+        max-width: min(300px, calc(100vw - 16px));
+      }
+      .dsc-tt-menu-wrap .dsc-tt-menu { position: static; }
       .dsc-tt-menu {
         position: fixed;
         z-index: 2147483000;
@@ -1040,6 +1150,14 @@ window.__ModuleLoader__.load({
       }
     `;
 
+    function computeTailMenuPosition(anchor) {
+      const rect = anchor?.getBoundingClientRect?.();
+      const winWidth = typeof window !== "undefined" && Number.isFinite(window.innerWidth) ? window.innerWidth : 1024;
+      const left = Math.max(8, Math.min((rect?.left ?? 16), Math.max(8, winWidth - 316)));
+      const top = Math.max(8, (rect?.bottom ?? 24) + 6);
+      return { left, top };
+    }
+
     function TemporarySkillsTail(props) {
       const connection = props?.connection;
       const sessionId = typeof props?.sessionId === "string" ? props.sessionId : "";
@@ -1054,7 +1172,17 @@ window.__ModuleLoader__.load({
       const [busyId, setBusyId] = React.useState("");
       const [error, setError] = React.useState("");
       const closeTimer = React.useRef();
+      const menuRef = React.useRef(null);
+      const menuStateRef = React.useRef(null);
+      const suppressFocusOpenRef = React.useRef(false);
+      const skillsRef = React.useRef([]);
+      menuStateRef.current = menu;
+      skillsRef.current = skills;
+      const idSuffix = useInstanceSuffix();
+      const menuId = "dsc-tt-menu-" + idSuffix;
+      const menuHintId = "dsc-tt-menu-hint-" + idSuffix;
       const revision = React.useSyncExternalStore(subscribeTailEvents, getTailRevision, getTailRevision);
+      useSharedStyle("dsc-skill-scout-turn-tail", TURN_TAIL_CSS);
 
       const clearClose = React.useCallback(() => {
         if (closeTimer.current !== undefined) {
@@ -1062,16 +1190,34 @@ window.__ModuleLoader__.load({
           closeTimer.current = undefined;
         }
       }, []);
+      const closeMenu = React.useCallback(() => {
+        clearClose();
+        setMenu(null);
+        setError("");
+      }, [clearClose]);
       const scheduleClose = React.useCallback(() => {
         clearClose();
         closeTimer.current = setTimeout(() => {
           closeTimer.current = undefined;
-          setMenu((current) => {
-            if (!current || current.pinned) return current;
-            return null;
-          });
+          const current = menuStateRef.current;
+          if (!current || current.pinned) return;
+          setMenu(null);
+          setError("");
         }, 180);
       }, [clearClose]);
+      const focusMenuItem = React.useCallback((direction) => {
+        const container = menuRef.current;
+        if (!container || typeof container.querySelectorAll !== "function") return false;
+        const items = Array.from(container.querySelectorAll('[role="menuitem"]')).filter((node) => node && node.disabled !== true);
+        if (items.length === 0) return false;
+        const active = typeof document !== "undefined" ? document.activeElement : null;
+        const index = items.indexOf(active);
+        const next = index === -1
+          ? (direction === "previous" ? items[items.length - 1] : items[0])
+          : items[(index + (direction === "previous" ? -1 : 1) + items.length) % items.length];
+        try { if (typeof next.focus === "function") next.focus(); } catch {}
+        return true;
+      }, []);
       React.useEffect(() => () => clearClose(), [clearClose]);
 
       React.useEffect(() => {
@@ -1092,57 +1238,100 @@ window.__ModuleLoader__.load({
             setSettings(normalizeLifecycleSettings(value?.settings));
           })
           .catch(() => {
-            if (!cancelled) setSkills([]);
+            if (cancelled) return;
+            // A transient read failure keeps the last known rows and retries on
+            // the expired-active cadence instead of emptying the turn bar.
+            if (skillsRef.current.length === 0) setSkills([]);
+            requestTailRefresh(60_000);
           });
         return () => { cancelled = true; };
       }, [closed, connection, sessionId, turnNumber, seq, revision]);
 
       React.useEffect(() => {
         if (!closed || skills.length === 0) return undefined;
-        if (typeof window === "undefined" || typeof window.setTimeout !== "function") return undefined;
         const delay = nextLifecycleRefreshDelay(skills, settings);
         if (delay === undefined) return undefined;
-        const id = window.setTimeout(() => bumpTailRevision(), delay);
-        return () => window.clearTimeout(id);
+        requestTailRefresh(delay);
+        return undefined;
       }, [closed, skills, settings.longStayEnabled, settings.tempTtlMinutes, settings.longStayTtlMinutes]);
 
       React.useEffect(() => {
         if (!menu) return undefined;
+        const hasWindow = typeof window !== "undefined" && typeof window.addEventListener === "function" && typeof window.removeEventListener === "function";
+        const hasDocument = typeof document !== "undefined" && typeof document.addEventListener === "function" && typeof document.removeEventListener === "function";
         const onKey = (event) => {
           if (event.key === "Escape") {
-            clearClose();
-            setMenu(null);
-            setError("");
+            const anchor = menuStateRef.current?.anchor;
+            if (typeof event.preventDefault === "function") event.preventDefault();
+            closeMenu();
+            // Returning focus must not re-open the menu through the pill's
+            // focus handler.
+            suppressFocusOpenRef.current = true;
+            try { if (anchor && typeof anchor.focus === "function") anchor.focus(); } catch {}
+            if (typeof setTimeout === "function") setTimeout(() => { suppressFocusOpenRef.current = false; }, 0);
+            return;
+          }
+          if (event.key === "ArrowDown") {
+            if (focusMenuItem("next") && typeof event.preventDefault === "function") event.preventDefault();
+            return;
+          }
+          if (event.key === "ArrowUp") {
+            if (focusMenuItem("previous") && typeof event.preventDefault === "function") event.preventDefault();
           }
         };
         const onPointerDown = (event) => {
-          if (!menu.pinned) return;
+          if (!menuStateRef.current?.pinned) return;
           const target = event?.target;
           if (!target || typeof target.closest !== "function") return;
           if (target.closest("[data-skill-menu]") || target.closest("[data-skill-pill]")) return;
-          clearClose();
-          setMenu(null);
-          setError("");
+          closeMenu();
         };
-        window.addEventListener("keydown", onKey);
-        if (typeof document !== "undefined") document.addEventListener("mousedown", onPointerDown, true);
+        const onViewportChange = () => {
+          const current = menuStateRef.current;
+          if (!current) return;
+          if (!current.pinned) { closeMenu(); return; }
+          const position = computeTailMenuPosition(current.anchor);
+          setMenu((previous) => (previous && (previous.left !== position.left || previous.top !== position.top)
+            ? { ...previous, left: position.left, top: position.top }
+            : previous));
+        };
+        if (hasWindow) {
+          window.addEventListener("keydown", onKey);
+          window.addEventListener("resize", onViewportChange);
+          window.addEventListener("scroll", onViewportChange, true);
+        }
+        if (hasDocument) document.addEventListener("mousedown", onPointerDown, true);
         return () => {
-          window.removeEventListener("keydown", onKey);
-          if (typeof document !== "undefined") document.removeEventListener("mousedown", onPointerDown, true);
+          if (hasWindow) {
+            window.removeEventListener("keydown", onKey);
+            window.removeEventListener("resize", onViewportChange);
+            window.removeEventListener("scroll", onViewportChange, true);
+          }
+          if (hasDocument) document.removeEventListener("mousedown", onPointerDown, true);
         };
-      }, [menu, closeTimer, clearClose]);
+      }, [menu, closeMenu, focusMenuItem]);
 
-      const anchorMenu = (event, candidateId, pinned = false) => {
-        const rect = event?.currentTarget?.getBoundingClientRect?.();
-        const winWidth = typeof window !== "undefined" && Number.isFinite(window.innerWidth) ? window.innerWidth : 1024;
-        const left = Math.max(8, Math.min((rect?.left ?? 16), Math.max(8, winWidth - 316)));
-        const top = Math.max(8, (rect?.bottom ?? 24) + 6);
+      React.useEffect(() => {
+        if (!menu || !menu.keyboard) return;
+        focusMenuItem("next");
+      }, [menu?.candidateId, menu?.pinned, menu?.keyboard, focusMenuItem]);
+
+      React.useEffect(() => {
+        if (!menu) return;
+        if (!skills.some((skill) => skill.candidate_id === menu.candidateId)) closeMenu();
+      }, [menu, skills, closeMenu]);
+
+      const anchorMenu = (event, candidateId, pinned = false, keyboard = false) => {
+        const anchor = event?.currentTarget || null;
+        const { left, top } = computeTailMenuPosition(anchor);
         clearClose();
         setError("");
         setMenu((current) => ({
           candidateId,
           left,
           top,
+          anchor,
+          keyboard: keyboard === true || (current?.candidateId === candidateId && current.keyboard === true),
           pinned: pinned === true || (current?.candidateId === candidateId && current.pinned === true),
         }));
       };
@@ -1153,7 +1342,7 @@ window.__ModuleLoader__.load({
         setError("");
         try {
           await callSkillRpc(connection, "set-skill-mode", { sessionId, candidateId: skill.candidate_id, mode: target, turn: turnNumber });
-          setMenu(null);
+          closeMenu();
           bumpTailRevision();
         } catch {
           setError(dictionary.tailError);
@@ -1173,29 +1362,42 @@ window.__ModuleLoader__.load({
         const canToggle = active && !busy && (resident || settings.longStayEnabled);
         const disabledHint = busy ? "" : (!active ? dictionary.tailToggleDisabledCleaned : (!resident && !settings.longStayEnabled ? dictionary.tailToggleDisabledOff : ""));
         const menuContent = h("div", {
-          className: "dsc-tt-menu",
-          role: "menu",
+          className: "dsc-tt-menu-wrap",
           "data-plugin": "skill-scout",
-          "aria-label": dictionary.tailMenuAria,
           "data-skill-menu": "true",
           style: { left: menu.left + "px", top: menu.top + "px" },
           onMouseEnter: clearClose,
           onMouseLeave: () => { if (!menu.pinned) scheduleClose(); },
+          onFocus: clearClose,
+          onBlur: (event) => {
+            const next = event?.relatedTarget;
+            if (next && typeof event?.currentTarget?.contains === "function" && event.currentTarget.contains(next)) return;
+            if (!menu.pinned) scheduleClose();
+          },
         },
-          h("button", {
-            type: "button", role: "menuitem", className: "dsc-tt-menu-item",
-            onClick: () => {
-              clearClose();
-              setMenu(null);
-              openSkillDetails({ candidateId: menuSkill.candidate_id, sessionId, turn: turnNumber });
-            },
-          }, dictionary.tailView),
-          h("button", {
-            type: "button", role: "menuitem", className: "dsc-tt-menu-item",
-            disabled: !canToggle,
-            onClick: () => { void toggleMode(menuSkill); },
-          }, busy ? dictionary.tailWorking : (resident ? dictionary.tailToggleSingle : dictionary.tailToggleResident)),
-          disabledHint ? h("p", { className: "dsc-tt-menu-hint" }, disabledHint) : null,
+          h("div", {
+            className: "dsc-tt-menu",
+            role: "menu",
+            id: menuId,
+            ref: menuRef,
+            "data-plugin": "skill-scout",
+            "aria-label": dictionary.tailMenuAria,
+            "aria-describedby": disabledHint ? menuHintId : undefined,
+          },
+            h("button", {
+              type: "button", role: "menuitem", className: "dsc-tt-menu-item",
+              onClick: () => {
+                closeMenu();
+                openSkillDetails({ candidateId: menuSkill.candidate_id, sessionId, turn: turnNumber });
+              },
+            }, dictionary.tailView),
+            h("button", {
+              type: "button", role: "menuitem", className: "dsc-tt-menu-item",
+              disabled: !canToggle,
+              onClick: () => { void toggleMode(menuSkill); },
+            }, busy ? dictionary.tailWorking : (resident ? dictionary.tailToggleSingle : dictionary.tailToggleResident)),
+          ),
+          disabledHint ? h("p", { className: "dsc-tt-menu-hint", id: menuHintId }, disabledHint) : null,
           error ? h("p", { className: "dsc-tt-menu-error", role: "alert" }, error) : null,
         );
         menuNode = ReactDOM && typeof document !== "undefined" && typeof ReactDOM.createPortal === "function"
@@ -1204,7 +1406,6 @@ window.__ModuleLoader__.load({
       }
 
       return h("div", { className: "dsc-tt-root", role: "group", "aria-label": dictionary.tailAria, "data-plugin": "skill-scout" },
-        h("style", null, TURN_TAIL_CSS),
         h("span", { className: "dsc-tt-mark", "aria-hidden": "true" }, mark(14)),
         h("span", { className: "dsc-tt-label" }, dictionary.tailLabel),
         h("span", { className: "dsc-tt-items" },
@@ -1229,12 +1430,18 @@ window.__ModuleLoader__.load({
                 "aria-expanded": menu?.candidateId === skill.candidate_id ? "true" : "false",
                 "aria-label": `${dictionary.tailLabel}: ${skill.name} (${stateText}; ${badgeText}) — ${dictionary.tailHint}`,
                 title: `${skill.name} · ${skill.target || skill.candidate_id} · ${stateText} · ${badgeText}`,
-                onFocus: (event) => anchorMenu(event, skill.candidate_id, false),
+                onFocus: (event) => {
+                  if (suppressFocusOpenRef.current) {
+                    suppressFocusOpenRef.current = false;
+                    return;
+                  }
+                  anchorMenu(event, skill.candidate_id, false, true);
+                },
                 onBlur: () => { if (!menu?.pinned) scheduleClose(); },
                 onClick: (event) => {
                   // A hover can already have opened the menu before the click lands;
                   // clicking the pill therefore anchors it rather than toggling it closed.
-                  anchorMenu(event, skill.candidate_id, true);
+                  anchorMenu(event, skill.candidate_id, true, true);
                 },
               },
                 h("span", { className: "dsc-tt-name" }, skill.name),
@@ -1260,12 +1467,21 @@ window.__ModuleLoader__.load({
       const [error, setError] = React.useState("");
       const [busy, setBusy] = React.useState(false);
       const [actionError, setActionError] = React.useState("");
+      const infoRef = React.useRef(null);
+      infoRef.current = info;
       const revision = React.useSyncExternalStore(subscribeTailEvents, getTailRevision, getTailRevision);
+      useSharedStyle("dsc-skill-scout-main", CSS);
+      useSharedStyle("dsc-skill-scout-detail", DETAIL_CSS);
 
       React.useEffect(() => {
         let cancelled = false;
-        if (!detail?.candidateId) return undefined;
-        setLoading(true);
+        if (!detail?.candidateId) {
+          setLoading(false);
+          return undefined;
+        }
+        // A silent refresh keeps the current card on screen instead of flashing
+        // the loading state again on every TTL wake-up.
+        if (!infoRef.current) setLoading(true);
         setError("");
         Promise.resolve()
           .then(() => callSkillRpc(connection, "skill-info", { candidateId: detail.candidateId, sessionId: detail.sessionId }))
@@ -1276,14 +1492,28 @@ window.__ModuleLoader__.load({
             setSettings(normalizeLifecycleSettings(value.settings));
             setLoading(false);
           })
-          .catch(() => {
+          .catch((err) => {
             if (cancelled) return;
-            setInfo(null);
-            setError(dictionary.detailReadOnly);
+            const gone = isRecordGoneError(err);
+            // A record that no longer exists must not keep showing a stale
+            // "in use" card; a transient failure keeps the card and retries.
+            if (gone || !infoRef.current) setInfo(null);
+            setError(gone ? dictionary.detailGone : dictionary.detailReadOnly);
             setLoading(false);
+            if (!gone) requestTailRefresh(60_000);
           });
         return () => { cancelled = true; };
       }, [connection, detail?.candidateId, detail?.sessionId, revision]);
+
+      const infoMatches = !!info && typeof info.candidate_id === "string" && info.candidate_id === detail?.candidateId;
+
+      React.useEffect(() => {
+        if (!infoMatches) return undefined;
+        const delay = nextLifecycleRefreshDelay([info], settings);
+        if (delay === undefined) return undefined;
+        requestTailRefresh(delay);
+        return undefined;
+      }, [info, infoMatches, settings.longStayEnabled, settings.tempTtlMinutes, settings.longStayTtlMinutes]);
 
       const toggleMode = async () => {
         if (!info || busy) return;
@@ -1305,9 +1535,8 @@ window.__ModuleLoader__.load({
         }
       };
 
-      if (loading) {
+      if (loading || (info && !infoMatches)) {
         return h("div", { className: "dsc-detail", "data-plugin": "skill-scout-detail" },
-          h("style", null, CSS, DETAIL_CSS),
           h("section", { className: "dsc-detail-card", role: "status", "aria-live": "polite", "aria-busy": "true" },
             h("p", { className: "dsc-detail-eyebrow" }, dictionary.detailEyebrow),
             h("p", { className: "dsc-detail-note" }, dictionary.detailLoading),
@@ -1315,9 +1544,8 @@ window.__ModuleLoader__.load({
           ),
         );
       }
-      if (!info) {
+      if (!info || !infoMatches) {
         return h("div", { className: "dsc-detail", "data-plugin": "skill-scout-detail" },
-          h("style", null, CSS, DETAIL_CSS),
           h("section", { className: "dsc-detail-card" },
             h("p", { className: "dsc-detail-eyebrow" }, dictionary.detailEyebrow),
             h("h2", { className: "dsc-detail-title" }, dictionary.detailTitle),
@@ -1338,9 +1566,9 @@ window.__ModuleLoader__.load({
       const modeText = resident ? dictionary.detailModeResidentValue : dictionary.detailModeSingleValue;
       const toggleLabel = busy ? dictionary.detailToggleBusy : (resident ? dictionary.detailToggleToSingle : dictionary.detailToggleToResident);
       const hint = active ? (needsEnabled ? dictionary.detailToggleOffHint : "") : dictionary.detailToggleCleanedHint;
+      const sourceUrl = safeExternalUrl(info.source_url);
 
       return h("div", { className: "dsc-detail", "data-plugin": "skill-scout-detail", "data-candidate-id": info.candidate_id },
-        h("style", null, CSS, DETAIL_CSS),
         h("section", { className: "dsc-detail-card" },
           h("div", { className: "dsc-detail-head" },
             h("div", { style: { minWidth: "0" } },
@@ -1359,7 +1587,7 @@ window.__ModuleLoader__.load({
           ),
           info.source_url ? h("div", null,
             h("p", { className: "dsc-detail-section-label" }, dictionary.detailSource),
-            h("a", { className: "dsc-detail-link", href: info.source_url, target: "_blank", rel: "noopener noreferrer" }, dictionary.detailOpenSource + " ↗"),
+            sourceUrl ? h("a", { className: "dsc-detail-link", href: sourceUrl, target: "_blank", rel: "noopener noreferrer" }, dictionary.detailOpenSource + " ↗") : null,
             h("p", { className: "dsc-detail-note", style: { marginTop: "4px", overflowWrap: "anywhere" } }, info.source_url),
             h("p", { className: "dsc-detail-note", style: { marginTop: "4px" } }, dictionary.detailExternalNote),
           ) : null,
@@ -1381,6 +1609,7 @@ window.__ModuleLoader__.load({
             h("button", { type: "button", className: "dsc-button", onClick: props.onBack }, "← " + dictionary.detailBack),
           ),
           hint ? h("p", { className: "dsc-detail-note" }, hint) : null,
+          error ? h("p", { className: "dsc-detail-error", role: "alert" }, error) : null,
           actionError ? h("p", { className: "dsc-detail-error", role: "alert" }, actionError) : null,
         ),
       );
@@ -1390,18 +1619,20 @@ window.__ModuleLoader__.load({
       const lang = useLanguage(props.locale);
       const dictionary = COPY[lang] || COPY.en;
       const detail = React.useSyncExternalStore(subscribeDetail, getDetail, getDetail);
+      const idSuffix = useInstanceSuffix();
+      useSharedStyle("dsc-skill-scout-main", CSS);
+      useSharedStyle("dsc-skill-scout-detail", DETAIL_CSS);
       const closeWorkspace = () => {
         try { props.onBack?.(); } catch {}
       };
       return h("div", { className: "dsc-workspace", "data-plugin": "skill-scout-workspace" },
-        h("style", null, CSS, DETAIL_CSS),
         h("div", { className: "dsc-workspace-inner" },
           h("div", { className: "dsc-workspace-bar" },
             h("div", { className: "dsc-workspace-heading" },
               h(HelpTitle, {
                 title: dictionary.workspaceTitle,
                 help: dictionary.workspaceSubtitle,
-                tipId: "dsc-help-workspace",
+                tipId: "dsc-help-workspace-" + idSuffix,
                 titleTag: "strong",
                 titleClass: "dsc-workspace-title",
               }),
@@ -1541,6 +1772,85 @@ window.__ModuleLoader__.load({
       };
     }
 
+    const SETTINGS_FIELDS = Object.freeze([
+      "minDownloads", "minStars", "exploratoryMode", "longStayEnabled", "tempTtlMinutes", "longStayTtlMinutes",
+    ]);
+
+    function settingsEqual(a, b) {
+      const left = normalizeSettings(a);
+      const right = normalizeSettings(b);
+      return SETTINGS_FIELDS.every((field) => left[field] === right[field]);
+    }
+
+    // An unconfirmed write must never read as "written": a missing field is a
+    // mismatch, never a default, and booleans/numbers compare strictly.
+    function snapshotFieldMatches(raw, field, value) {
+      try {
+        if (raw === null || typeof raw !== "object") return false;
+        const current = typeof raw.get === "function" ? raw.get(field) : raw[field];
+        if (current === undefined) return false;
+        return current === value;
+      } catch {
+        return false;
+      }
+    }
+
+    // Whole-snapshot check after a save: fields this save wrote must be present
+    // and strictly equal, untouched fields must still normalize to the target.
+    function settingsAppliedToSnapshot(raw, target, writtenFields) {
+      if (!target || typeof target !== "object") return false;
+      const written = new Set(Array.isArray(writtenFields) ? writtenFields : []);
+      const normalized = normalizeSettings(raw);
+      for (const field of SETTINGS_FIELDS) {
+        if (written.has(field)) {
+          if (!snapshotFieldMatches(raw, field, target[field])) return false;
+        } else if (normalized[field] !== target[field]) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    function safeExternalUrl(value) {
+      if (typeof value !== "string" || value.trim() === "") return "";
+      try {
+        const url = new URL(value.trim());
+        return url.protocol === "http:" || url.protocol === "https:" ? url.href : "";
+      } catch {
+        return "";
+      }
+    }
+
+    // The host answers "not-found" when a temporary skill record is gone; such
+    // a failure must clear the detail card instead of leaving a stale state.
+    function isRecordGoneError(error) {
+      const message = typeof error?.message === "string" ? error.message : String(error ?? "");
+      return /no longer available|not-found|not found/i.test(message);
+    }
+
+    function shortenPath(value, levels = 2) {
+      const text = typeof value === "string" ? value.trim() : "";
+      if (!text) return "";
+      const separator = text.includes("\\") ? "\\" : "/";
+      const parts = text.split(/[\\/]+/).filter((part) => part.length > 0);
+      const keep = typeof levels === "number" && levels > 0 ? Math.floor(levels) : 2;
+      if (parts.length <= keep) return text;
+      return "…" + separator + parts.slice(-keep).join(separator);
+    }
+
+    function pruneHistoryView(view, workspaces) {
+      const result = { workspaceKey: "", sessionKey: "" };
+      const list = Array.isArray(workspaces) ? workspaces : [];
+      const workspaceKey = typeof view?.workspaceKey === "string" ? view.workspaceKey : "";
+      const workspace = workspaceKey ? list.find((entry) => entry && entry.key === workspaceKey) : null;
+      if (!workspace) return result;
+      result.workspaceKey = workspaceKey;
+      const sessionKey = typeof view?.sessionKey === "string" ? view.sessionKey : "";
+      const sessions = Array.isArray(workspace.sessions) ? workspace.sessions : [];
+      if (sessionKey && sessions.some((entry) => entry && entry.key === sessionKey)) result.sessionKey = sessionKey;
+      return result;
+    }
+
     function toDraft(settings) {
       return {
         minDownloads: String(settings.minDownloads),
@@ -1579,14 +1889,32 @@ window.__ModuleLoader__.load({
       return new Promise((resolve) => setTimeout(resolve, ms));
     }
 
+    // Every in-flight scope.set() promise is tracked so the next save can wait
+    // for a late write from the previous one instead of racing it.
+    const pendingSetters = new Set();
+    const PENDING_SETTER_TTL_MS = 30_000;
+    const PENDING_SETTER_MAX = 64;
+    // Some host builds never settle a config setter, so entries are bounded by
+    // age and count instead of only being dropped when they settle.
+    function prunePendingSetters(now = Date.now()) {
+      for (const entry of Array.from(pendingSetters)) {
+        if (now - entry.at > PENDING_SETTER_TTL_MS || pendingSetters.size > PENDING_SETTER_MAX) pendingSetters.delete(entry);
+      }
+    }
+    function trackPendingSetter(promise) {
+      const entry = { promise, at: Date.now() };
+      pendingSetters.add(entry);
+      const drop = () => { pendingSetters.delete(entry); };
+      promise.then(drop, drop);
+      prunePendingSetters();
+      return promise;
+    }
+
     async function commitWithRetry(scope, field, value, attempts = 4) {
       let attempt = 0;
       const hostMatches = () => {
         try {
-          const raw = scope?.getSnapshot?.()?.value;
-          const current = raw && typeof raw === "object" && typeof raw.get === "function" ? raw.get(field) : raw?.[field];
-          if (typeof value === "boolean") return (current === true) === value;
-          return current === value;
+          return snapshotFieldMatches(scope?.getSnapshot?.()?.value, field, value);
         } catch {
           return false;
         }
@@ -1594,8 +1922,9 @@ window.__ModuleLoader__.load({
       const once = async () => {
         let timer;
         try {
+          const pending = trackPendingSetter(Promise.resolve().then(() => scope.set(field, value)).catch(() => false));
           const result = await Promise.race([
-            Promise.resolve().then(() => scope.set(field, value)).catch(() => false),
+            pending,
             new Promise((resolve) => { timer = setTimeout(() => resolve("timeout"), 900); }),
           ]);
           if (result === true) return true;
@@ -1651,9 +1980,44 @@ window.__ModuleLoader__.load({
 
     function LongStayConfirmDialog(props) {
       const dictionary = props.dictionary;
+      const dialogRef = React.useRef(null);
+      const restoreRef = React.useRef(null);
+      const idSuffix = useInstanceSuffix();
+      const titleId = "dsc-long-stay-dialog-title-" + idSuffix;
+      const leadId = "dsc-long-stay-dialog-lead-" + idSuffix;
+      React.useEffect(() => {
+        if (typeof document === "undefined") return undefined;
+        restoreRef.current = document.activeElement || null;
+        return () => {
+          const target = restoreRef.current;
+          restoreRef.current = null;
+          try {
+            if (target && typeof target.focus === "function" && target.isConnected !== false) target.focus();
+          } catch {}
+        };
+      }, []);
       React.useEffect(() => {
         const onKey = (event) => {
-          if (event.key === "Escape") props.onCancel();
+          if (event.key === "Escape") {
+            if (typeof event.preventDefault === "function") event.preventDefault();
+            props.onCancel();
+            return;
+          }
+          if (event.key !== "Tab") return;
+          const container = dialogRef.current;
+          if (!container || typeof container.querySelectorAll !== "function") return;
+          const focusable = Array.from(container.querySelectorAll("button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex='-1'])"));
+          if (focusable.length === 0) return;
+          const first = focusable[0];
+          const last = focusable[focusable.length - 1];
+          const active = typeof document !== "undefined" ? document.activeElement : null;
+          const inside = !!active && typeof container.contains === "function" && container.contains(active);
+          const next = event.shiftKey
+            ? (!inside || active === first ? last : null)
+            : (!inside || active === last ? first : null);
+          if (!next) return;
+          if (typeof event.preventDefault === "function") event.preventDefault();
+          try { next.focus(); } catch {}
         };
         if (typeof window !== "undefined" && typeof window.addEventListener === "function") window.addEventListener("keydown", onKey);
         return () => {
@@ -1668,15 +2032,16 @@ window.__ModuleLoader__.load({
         h("div", {
           className: "dsc-modal",
           role: "dialog",
+          ref: dialogRef,
           "aria-modal": "true",
-          "aria-labelledby": "dsc-long-stay-dialog-title",
-          "aria-describedby": "dsc-long-stay-dialog-lead",
+          "aria-labelledby": titleId,
+          "aria-describedby": leadId,
         },
           h("div", { className: "dsc-modal-head" },
             h("span", { className: "dsc-modal-mark", "aria-hidden": "true" }, "!"),
             h("div", { className: "dsc-modal-head-copy" },
-              h("h3", { className: "dsc-modal-title", id: "dsc-long-stay-dialog-title" }, dictionary.longStayConfirmTitle),
-              h("p", { className: "dsc-modal-lead", id: "dsc-long-stay-dialog-lead" }, dictionary.longStayConfirmLead),
+              h("h3", { className: "dsc-modal-title", id: titleId }, dictionary.longStayConfirmTitle),
+              h("p", { className: "dsc-modal-lead", id: leadId }, dictionary.longStayConfirmLead),
             ),
           ),
           h("p", { className: "dsc-modal-risk-title" }, dictionary.longStayRiskTitle),
@@ -1703,10 +2068,15 @@ window.__ModuleLoader__.load({
       const [items, setItems] = React.useState([]);
       const [loading, setLoading] = React.useState(true);
       const [error, setError] = React.useState(false);
+      const [fetching, setFetching] = React.useState(false);
       const [query, setQueryState] = React.useState(historyView.query || "");
       const [workspaceKey, setWorkspaceKeyState] = React.useState(historyView.workspaceKey || "");
       const [sessionKey, setSessionKeyState] = React.useState(historyView.sessionKey || "");
       const [settings, setSettings] = React.useState(DEFAULT_LIFECYCLE);
+      const loadedOnceRef = React.useRef(false);
+      const itemsRef = React.useRef([]);
+      itemsRef.current = items;
+      const idSuffix = useInstanceSuffix();
       const revision = React.useSyncExternalStore(subscribeTailEvents, getTailRevision, getTailRevision);
       const setQuery = (value) => {
         historyView.query = value;
@@ -1730,7 +2100,10 @@ window.__ModuleLoader__.load({
       };
       React.useEffect(() => {
         let cancelled = false;
-        setLoading(true);
+        // Only the first read shows the loading state; a TTL refresh silently
+        // replaces the list once new data arrives.
+        if (!loadedOnceRef.current) setLoading(true);
+        setFetching(true);
         setError(false);
         Promise.resolve()
           .then(() => callSkillRpc(props.connection, "history", {}))
@@ -1738,23 +2111,28 @@ window.__ModuleLoader__.load({
             if (cancelled) return;
             setItems(Array.isArray(value?.items) ? value.items.filter((item) => item && typeof item.candidate_id === "string") : []);
             setSettings(normalizeLifecycleSettings(value?.settings));
+            loadedOnceRef.current = true;
             setLoading(false);
+            setFetching(false);
           })
           .catch(() => {
             if (cancelled) return;
-            setError(true);
+            // A failed silent refresh keeps the list on screen; only an empty
+            // panel shows the error, and the refresh chain is re-armed.
+            setError(itemsRef.current.length === 0);
             setLoading(false);
+            setFetching(false);
+            requestTailRefresh(60_000);
           });
         return () => { cancelled = true; };
       }, [props.connection, revision]);
 
       React.useEffect(() => {
         if (items.length === 0) return undefined;
-        if (typeof window === "undefined" || typeof window.setTimeout !== "function") return undefined;
         const delay = nextLifecycleRefreshDelay(items, settings);
         if (delay === undefined) return undefined;
-        const id = window.setTimeout(() => bumpTailRevision(), delay);
-        return () => window.clearTimeout(id);
+        requestTailRefresh(delay);
+        return undefined;
       }, [items, settings.longStayEnabled, settings.tempTtlMinutes, settings.longStayTtlMinutes]);
 
       const workspaceKeyOf = (item) => (typeof item.workspace_id === "string" && item.workspace_id) || "unassigned";
@@ -1818,6 +2196,28 @@ window.__ModuleLoader__.load({
       const activeWorkspace = !searching ? workspaces.find((entry) => entry.key === workspaceKey) || null : null;
       const activeSession = activeWorkspace ? activeWorkspace.sessions.find((entry) => entry.key === sessionKey) || null : null;
 
+      React.useEffect(() => {
+        if (loading || searching) return;
+        const pruned = pruneHistoryView({ workspaceKey, sessionKey }, workspaces);
+        if (pruned.workspaceKey !== workspaceKey) {
+          historyView.workspaceKey = pruned.workspaceKey;
+          setWorkspaceKeyState(pruned.workspaceKey);
+        }
+        if (pruned.sessionKey !== sessionKey) {
+          historyView.sessionKey = pruned.sessionKey;
+          setSessionKeyState(pruned.sessionKey);
+        }
+      }, [loading, searching, items, workspaceKey, sessionKey]);
+
+      const countText = loading
+        ? dictionary.historyLoading
+        : dictionary[searching ? "historyCountSearch" : "historyCountAll"].replace("{count}", String(searching ? matches.length : items.length));
+      const [announcedCount, setAnnouncedCount] = React.useState(countText);
+      React.useEffect(() => {
+        const timer = setTimeout(() => setAnnouncedCount(countText), 300);
+        return () => clearTimeout(timer);
+      }, [countText]);
+
       const renderRow = (item, index, showContext) => {
         const active = item.status === "active";
         const resident = item.mode === "resident";
@@ -1845,17 +2245,16 @@ window.__ModuleLoader__.load({
         );
       };
 
-      const renderFolder = (key, title, sub, meta, activeCount, onClick) => h("button", {
+      const renderFolder = (key, title, sub, meta, activeCount, onClick, subTitle) => h("button", {
         key,
         type: "button",
         className: "dsc-folder-row",
-        "aria-label": dictionary.historyFolderAria.replace("{name}", title),
         onClick,
       },
         h("span", { className: "dsc-folder-icon", "aria-hidden": "true" }, folderGlyph(18)),
         h("span", { className: "dsc-folder-main" },
           h("span", { className: "dsc-folder-title" }, title),
-          sub ? h("span", { className: "dsc-folder-sub", title: sub }, sub) : null,
+          sub ? h("span", { className: "dsc-folder-sub", title: subTitle || sub }, sub) : null,
         ),
         h("span", { className: "dsc-folder-meta" },
           h("strong", null, meta),
@@ -1906,10 +2305,11 @@ window.__ModuleLoader__.load({
           workspaces.map((workspace) => renderFolder(
             workspace.key,
             workspace.title,
-            workspace.path,
+            shortenPath(workspace.path),
             dictionary.historyWorkspaceFolderMeta.replace("{sessions}", String(workspace.sessions.length)).replace("{records}", String(workspace.recordCount)),
             workspace.activeCount,
             () => openWorkspace(workspace.key),
+            workspace.path,
           )),
         );
       } else if (!activeSession) {
@@ -1930,7 +2330,7 @@ window.__ModuleLoader__.load({
       return h("section", { className: "dsc-panel dsc-history", key: "history", "data-plugin": "skill-scout-history" },
         h("div", { className: "dsc-panel-head" },
           h("div", { className: "dsc-panel-heading" },
-            h(HelpTitle, { title: dictionary.historyTitle, help: dictionary.historyHelp, tipId: "dsc-help-history" }),
+            h(HelpTitle, { title: dictionary.historyTitle, help: dictionary.historyHelp, tipId: "dsc-help-history-" + idSuffix }),
           ),
         ),
         h("div", { className: "dsc-history-body" },
@@ -1943,10 +2343,15 @@ window.__ModuleLoader__.load({
               "aria-label": dictionary.historySearchAria,
               onChange: (event) => setQuery(event.target.value),
             }),
-            h("span", { className: "dsc-history-count", role: "status" },
-              loading ? dictionary.historyLoading : dictionary[searching ? "historyCountSearch" : "historyCountAll"].replace("{count}", String(searching ? matches.length : items.length)),
-            ),
-            h("button", { type: "button", className: "dsc-button", style: { minHeight: "38px", padding: "0 12px" }, onClick: bumpTailRevision }, dictionary.historyRefresh),
+            h("span", { className: "dsc-history-count" }, countText),
+            h("span", { className: "dsc-sr-only", "aria-live": "polite" }, announcedCount),
+            h("button", {
+              type: "button",
+              className: "dsc-button",
+              style: { minHeight: "38px", padding: "0 12px" },
+              disabled: fetching,
+              onClick: bumpTailRevision,
+            }, fetching ? dictionary.historyRefreshing : dictionary.historyRefresh),
           ),
           h("nav", { className: "dsc-history-breadcrumb", "aria-label": dictionary.historyBreadcrumbAria }, crumbs),
           content,
@@ -1977,10 +2382,29 @@ window.__ModuleLoader__.load({
       const [saving, setSaving] = React.useState(false);
       const [feedback, setFeedback] = React.useState(null);
       const [longStayConfirmOpen, setLongStayConfirmOpen] = React.useState(false);
+      const [savedBaseline, setSavedBaseline] = React.useState(null);
+      const saveGenRef = React.useRef(0);
+      const idSuffix = useInstanceSuffix();
+      const domId = (name) => name + "-" + idSuffix;
+      useSharedStyle("dsc-skill-scout-main", CSS);
 
       React.useEffect(() => {
-        if (!dirty && !saving && !loading) setDraft(toDraft(hostValue));
-      }, [hostValue.minDownloads, hostValue.minStars, hostValue.exploratoryMode, hostValue.longStayEnabled, hostValue.tempTtlMinutes, hostValue.longStayTtlMinutes, loading, dirty, saving]);
+        if (dirty || saving || loading) return;
+        // After a save the local target is the baseline: a lagging host snapshot
+        // must not overwrite the draft until the host catches up with it.
+        if (savedBaseline && !settingsEqual(hostValue, savedBaseline)) return;
+        setDraft(toDraft(hostValue));
+        if (savedBaseline) setSavedBaseline(null);
+      }, [hostValue.minDownloads, hostValue.minStars, hostValue.exploratoryMode, hostValue.longStayEnabled, hostValue.tempTtlMinutes, hostValue.longStayTtlMinutes, loading, dirty, saving, savedBaseline]);
+
+      React.useEffect(() => {
+        if (!savedBaseline) return undefined;
+        // A host that normalizes or rejects a written value would otherwise keep
+        // the draft frozen forever; release the baseline after a short grace so
+        // later external changes can sync again.
+        const id = setTimeout(() => setSavedBaseline(null), 10_000);
+        return () => clearTimeout(id);
+      }, [savedBaseline]);
 
       const parsed = parseDraft(draft);
       const valid = parsed.downloadsValid && parsed.starsValid && parsed.tempValid && parsed.longValid;
@@ -1992,8 +2416,20 @@ window.__ModuleLoader__.load({
       const updateDraft = (patch) => {
         setDraft((previous) => ({ ...previous, ...patch }));
         setDirty(true);
+        setSavedBaseline(null);
         setFeedback(null);
       };
+
+      const closeLongStayConfirm = React.useCallback(() => {
+        setLongStayConfirmOpen(false);
+      }, []);
+      const confirmLongStay = React.useCallback(() => {
+        setLongStayConfirmOpen(false);
+        setDraft((previous) => ({ ...previous, longStayEnabled: true }));
+        setDirty(true);
+        setSavedBaseline(null);
+        setFeedback(null);
+      }, []);
 
       const resetRecommended = () => {
         setDraft((previous) => ({
@@ -2002,6 +2438,7 @@ window.__ModuleLoader__.load({
           minStars: String(RECOMMENDED.minStars),
         }));
         setDirty(true);
+        setSavedBaseline(null);
         setFeedback(null);
       };
 
@@ -2009,8 +2446,18 @@ window.__ModuleLoader__.load({
         if (saving) return;
         setDraft(toDraft(hostValue));
         setDirty(false);
+        setSavedBaseline(null);
         setFeedback(null);
       };
+
+      const fieldLabel = (field) => ({
+        minDownloads: t("downloadsLabel"),
+        minStars: t("starsLabel"),
+        exploratoryMode: t("exploratoryLabel"),
+        longStayEnabled: t("longStayLabel"),
+        tempTtlMinutes: t("ttlShortLabel"),
+        longStayTtlMinutes: t("ttlLongLabel"),
+      }[field] || field);
 
       const save = async () => {
         if (!writable || saving) return;
@@ -2026,20 +2473,41 @@ window.__ModuleLoader__.load({
           tempTtlMinutes: parsed.tempTtl,
           longStayTtlMinutes: parsed.longTtl,
         };
+        saveGenRef.current += 1;
+        const generation = saveGenRef.current;
+        const written = [];
+        const writtenText = () => written.map(fieldLabel).join(lang === "zh" ? "、" : ", ");
+        const fail = () => setFeedback({
+          tone: "error",
+          text: written.length > 0 ? t("savePartial", { fields: writtenText() }) : t("saveFailed"),
+        });
         setSaving(true);
         setFeedback({ tone: "info", text: t("saving") });
         try {
-          for (const field of ["minDownloads", "minStars", "exploratoryMode", "longStayEnabled", "tempTtlMinutes", "longStayTtlMinutes"]) {
+          // Let writes left over from a previous save land before writing new values.
+          prunePendingSetters();
+          await Promise.race([Promise.allSettled(Array.from(pendingSetters, (entry) => entry.promise)), sleep(2000)]);
+          if (saveGenRef.current !== generation) return;
+          for (const field of SETTINGS_FIELDS) {
             if (target[field] === hostValue[field]) continue;
             const ok = await commitWithRetry(scope, field, target[field]);
-            if (!ok) throw new Error("config-set-not-confirmed");
+            if (saveGenRef.current !== generation) return;
+            if (!ok) { fail(); return; }
+            written.push(field);
+          }
+          const applied = () => settingsAppliedToSnapshot(scope?.getSnapshot?.()?.value, target, written);
+          if (!applied()) {
+            await sleep(320);
+            if (saveGenRef.current !== generation) return;
+            if (!applied()) { fail(); return; }
           }
           setDirty(false);
+          setSavedBaseline(target);
           setFeedback({ tone: "success", text: t("saved") });
         } catch {
-          setFeedback({ tone: "error", text: t("saveFailed") });
+          if (saveGenRef.current === generation) fail();
         } finally {
-          setSaving(false);
+          if (saveGenRef.current === generation) setSaving(false);
         }
       };
 
@@ -2073,8 +2541,8 @@ window.__ModuleLoader__.load({
             wrapper: "div",
             titleTag: "h2",
             titleClass: "dsc-title",
-            titleId: "dsc-settings-title",
-            tipId: "dsc-help-hero",
+            titleId: domId("dsc-settings-title"),
+            tipId: domId("dsc-help-hero"),
             title: t("title"),
             help: t("subtitle"),
           }),
@@ -2094,7 +2562,6 @@ window.__ModuleLoader__.load({
 
       if (loading) {
         return h("div", { className: "dsc-root", "data-plugin": SECTION_ID },
-          h("style", null, CSS),
           hero,
           h("section", { className: "dsc-panel dsc-loading", role: "status", "aria-live": "polite", "aria-busy": "true" },
             h("span", { className: "dsc-skeleton", "aria-hidden": "true" }),
@@ -2104,33 +2571,32 @@ window.__ModuleLoader__.load({
         );
       }
 
-      return h("div", { className: "dsc-root", "data-plugin": SECTION_ID, "aria-labelledby": "dsc-settings-title" },
-        h("style", null, CSS),
+      return h("div", { className: "dsc-root", "data-plugin": SECTION_ID, "aria-labelledby": domId("dsc-settings-title") },
         hero,
         !writable ? h("div", { className: "dsc-banner", role: "status" }, t("readOnly")) : null,
         h("section", { className: "dsc-panel", key: "scope" },
           h("div", { className: "dsc-panel-head" },
             h("div", { className: "dsc-panel-heading" },
-              h(HelpTitle, { title: t("scopeTitle"), help: t("scopeHelp"), tipId: "dsc-help-scope" }),
+              h(HelpTitle, { title: t("scopeTitle"), help: t("scopeHelp"), tipId: domId("dsc-help-scope") }),
             ),
           ),
           h("div", { className: "dsc-switch-row" },
             h("div", { className: "dsc-switch-copy" },
-              h("label", { className: "dsc-switch-title", htmlFor: "dsc-exploratory" },
+              h("label", { className: "dsc-switch-title", htmlFor: domId("dsc-exploratory") },
                 h("span", null, t("exploratoryLabel")),
                 h("span", { className: "dsc-switch-state", "data-on": draft.exploratoryMode ? "true" : "false" },
                   draft.exploratoryMode ? t("exploratoryOn") : t("exploratoryOff"),
                 ),
               ),
-              h("p", { className: "dsc-hint", id: "dsc-exploratory-hint", style: { margin: 0 } }, t("exploratoryHint")),
+              h("p", { className: "dsc-hint", id: domId("dsc-exploratory-hint"), style: { margin: 0 } }, t("exploratoryHint")),
             ),
             h("label", { className: "dsc-switch" },
               h("input", {
                 type: "checkbox",
-                id: "dsc-exploratory",
+                id: domId("dsc-exploratory"),
                 checked: draft.exploratoryMode,
                 disabled: disabled,
-                "aria-describedby": "dsc-exploratory-hint",
+                "aria-describedby": domId("dsc-exploratory-hint"),
                 onChange: (event) => updateDraft({ exploratoryMode: event.target.checked }),
               }),
               h("span", { className: "dsc-switch-track", "aria-hidden": "true" }),
@@ -2140,7 +2606,7 @@ window.__ModuleLoader__.load({
         h("section", { className: "dsc-panel", key: "ledger" },
           h("div", { className: "dsc-panel-head" },
             h("div", { className: "dsc-panel-heading" },
-              h(HelpTitle, { title: t("panelTitle"), help: t("ledgerHelp"), tipId: "dsc-help-ledger" }),
+              h(HelpTitle, { title: t("panelTitle"), help: t("ledgerHelp"), tipId: domId("dsc-help-ledger") }),
             ),
             h("span", { className: "dsc-state", "data-live": writable ? "true" : "false", title: writable ? t("enabled") : t("readOnlyShort") },
               h("span", { className: "dsc-dot", "aria-hidden": "true" }),
@@ -2149,14 +2615,14 @@ window.__ModuleLoader__.load({
           ),
           h("div", { className: "dsc-grid" },
             h("div", { className: "dsc-field" },
-              h("label", { className: "dsc-field-label", htmlFor: "dsc-min-downloads" },
+              h("label", { className: "dsc-field-label", htmlFor: domId("dsc-min-downloads") },
                 h("span", null, t("downloadsLabel")),
                 h("span", { className: "dsc-recommended" }, t("recommended") + " " + RECOMMENDED.minDownloads.toLocaleString("en-US")),
               ),
               h("div", { className: "dsc-input-row" },
                 h("input", {
                   className: "dsc-input",
-                  id: "dsc-min-downloads",
+                  id: domId("dsc-min-downloads"),
                   type: "number",
                   inputMode: "numeric",
                   min: LIMITS.minDownloads.min,
@@ -2165,23 +2631,23 @@ window.__ModuleLoader__.load({
                   value: draft.minDownloads,
                   disabled: disabled,
                   "aria-invalid": parsed.downloadsValid ? undefined : "true",
-                  "aria-describedby": "dsc-min-downloads-hint" + (parsed.downloadsValid ? "" : " dsc-min-downloads-error"),
+                  "aria-describedby": domId("dsc-min-downloads-hint") + (parsed.downloadsValid ? "" : " " + domId("dsc-min-downloads-error")),
                   onChange: (event) => updateDraft({ minDownloads: event.target.value }),
                 }),
                 h("span", { className: "dsc-unit", "aria-hidden": "true" }, t("downloadsUnit")),
               ),
-              h("p", { className: "dsc-hint", id: "dsc-min-downloads-hint" }, t("downloadsHint")),
-              parsed.downloadsValid ? null : h("p", { className: "dsc-error", id: "dsc-min-downloads-error" }, fields),
+              h("p", { className: "dsc-hint", id: domId("dsc-min-downloads-hint") }, t("downloadsHint")),
+              parsed.downloadsValid ? null : h("p", { className: "dsc-error", id: domId("dsc-min-downloads-error") }, fields),
             ),
             h("div", { className: "dsc-field" },
-              h("label", { className: "dsc-field-label", htmlFor: "dsc-min-stars" },
+              h("label", { className: "dsc-field-label", htmlFor: domId("dsc-min-stars") },
                 h("span", null, t("starsLabel")),
                 h("span", { className: "dsc-recommended" }, t("recommended") + " " + RECOMMENDED.minStars),
               ),
               h("div", { className: "dsc-input-row" },
                 h("input", {
                   className: "dsc-input",
-                  id: "dsc-min-stars",
+                  id: domId("dsc-min-stars"),
                   type: "number",
                   inputMode: "numeric",
                   min: LIMITS.minStars.min,
@@ -2190,13 +2656,13 @@ window.__ModuleLoader__.load({
                   value: draft.minStars,
                   disabled: disabled,
                   "aria-invalid": parsed.starsValid ? undefined : "true",
-                  "aria-describedby": "dsc-min-stars-hint" + (parsed.starsValid ? "" : " dsc-min-stars-error"),
+                  "aria-describedby": domId("dsc-min-stars-hint") + (parsed.starsValid ? "" : " " + domId("dsc-min-stars-error")),
                   onChange: (event) => updateDraft({ minStars: event.target.value }),
                 }),
                 h("span", { className: "dsc-unit", "aria-hidden": "true" }, t("starsUnit")),
               ),
-              h("p", { className: "dsc-hint", id: "dsc-min-stars-hint" }, t("starsHint")),
-              parsed.starsValid ? null : h("p", { className: "dsc-error", id: "dsc-min-stars-error" }, starsError),
+              h("p", { className: "dsc-hint", id: domId("dsc-min-stars-hint") }, t("starsHint")),
+              parsed.starsValid ? null : h("p", { className: "dsc-error", id: domId("dsc-min-stars-error") }, starsError),
             ),
           ),
           h("div", { className: "dsc-preview", role: "group", "aria-label": t("previewLabel") },
@@ -2221,26 +2687,26 @@ window.__ModuleLoader__.load({
         h("section", { className: "dsc-panel", key: "lifecycle" },
           h("div", { className: "dsc-panel-head" },
             h("div", { className: "dsc-panel-heading" },
-              h(HelpTitle, { title: t("longLifeTitle"), help: t("longLifeHelp"), tipId: "dsc-help-lifecycle" }),
+              h(HelpTitle, { title: t("longLifeTitle"), help: t("longLifeHelp"), tipId: domId("dsc-help-lifecycle") }),
             ),
           ),
           h("div", { className: "dsc-switch-row" },
             h("div", { className: "dsc-switch-copy" },
-              h("label", { className: "dsc-switch-title", htmlFor: "dsc-long-stay" },
+              h("label", { className: "dsc-switch-title", htmlFor: domId("dsc-long-stay") },
                 h("span", null, t("longStayLabel")),
                 h("span", { className: "dsc-switch-state", "data-on": draft.longStayEnabled ? "true" : "false" },
                   draft.longStayEnabled ? t("longStayOn") : t("longStayOff"),
                 ),
               ),
-              h("p", { className: "dsc-hint", id: "dsc-long-stay-hint", style: { margin: 0 } }, t("longStayHint")),
+              h("p", { className: "dsc-hint", id: domId("dsc-long-stay-hint"), style: { margin: 0 } }, t("longStayHint")),
             ),
             h("label", { className: "dsc-switch" },
               h("input", {
                 type: "checkbox",
-                id: "dsc-long-stay",
+                id: domId("dsc-long-stay"),
                 checked: draft.longStayEnabled,
                 disabled: disabled,
-                "aria-describedby": "dsc-long-stay-hint",
+                "aria-describedby": domId("dsc-long-stay-hint"),
                 onChange: (event) => {
                   if (event.target.checked) setLongStayConfirmOpen(true);
                   else updateDraft({ longStayEnabled: false });
@@ -2251,11 +2717,11 @@ window.__ModuleLoader__.load({
           ),
           h("div", { className: "dsc-ttl-grid" },
             h("div", { className: "dsc-field" },
-              h("label", { className: "dsc-field-label", htmlFor: "dsc-temp-ttl" }, h("span", null, t("ttlShortLabel"))),
+              h("label", { className: "dsc-field-label", htmlFor: domId("dsc-temp-ttl") }, h("span", null, t("ttlShortLabel"))),
               h("div", { className: "dsc-input-row" },
                 h("input", {
                   className: "dsc-input",
-                  id: "dsc-temp-ttl",
+                  id: domId("dsc-temp-ttl"),
                   type: "number",
                   inputMode: "numeric",
                   min: LIMITS.tempTtlMinutes.min,
@@ -2264,20 +2730,20 @@ window.__ModuleLoader__.load({
                   value: draft.tempTtlMinutes,
                   disabled: disabled,
                   "aria-invalid": parsed.tempValid ? undefined : "true",
-                  "aria-describedby": "dsc-temp-ttl-hint" + (parsed.tempValid ? "" : " dsc-temp-ttl-error"),
+                  "aria-describedby": domId("dsc-temp-ttl-hint") + (parsed.tempValid ? "" : " " + domId("dsc-temp-ttl-error")),
                   onChange: (event) => updateDraft({ tempTtlMinutes: event.target.value }),
                 }),
                 h("span", { className: "dsc-unit", "aria-hidden": "true" }, t("ttlUnit")),
               ),
-              h("p", { className: "dsc-hint", id: "dsc-temp-ttl-hint" }, t("ttlShortHint")),
-              parsed.tempValid ? null : h("p", { className: "dsc-error", id: "dsc-temp-ttl-error" }, tempError),
+              h("p", { className: "dsc-hint", id: domId("dsc-temp-ttl-hint") }, t("ttlShortHint")),
+              parsed.tempValid ? null : h("p", { className: "dsc-error", id: domId("dsc-temp-ttl-error") }, tempError),
             ),
             h("div", { className: "dsc-field" },
-              h("label", { className: "dsc-field-label", htmlFor: "dsc-long-ttl" }, h("span", null, t("ttlLongLabel"))),
+              h("label", { className: "dsc-field-label", htmlFor: domId("dsc-long-ttl") }, h("span", null, t("ttlLongLabel"))),
               h("div", { className: "dsc-input-row" },
                 h("input", {
                   className: "dsc-input",
-                  id: "dsc-long-ttl",
+                  id: domId("dsc-long-ttl"),
                   type: "number",
                   inputMode: "numeric",
                   min: LIMITS.longStayTtlMinutes.min,
@@ -2286,24 +2752,21 @@ window.__ModuleLoader__.load({
                   value: draft.longStayTtlMinutes,
                   disabled: disabled,
                   "aria-invalid": parsed.longValid ? undefined : "true",
-                  "aria-describedby": "dsc-long-ttl-hint" + (parsed.longValid ? "" : " dsc-long-ttl-error"),
+                  "aria-describedby": domId("dsc-long-ttl-hint") + (parsed.longValid ? "" : " " + domId("dsc-long-ttl-error")),
                   onChange: (event) => updateDraft({ longStayTtlMinutes: event.target.value }),
                 }),
                 h("span", { className: "dsc-unit", "aria-hidden": "true" }, t("ttlUnit")),
               ),
-              h("p", { className: "dsc-hint", id: "dsc-long-ttl-hint" }, t("ttlLongHint")),
-              parsed.longValid ? null : h("p", { className: "dsc-error", id: "dsc-long-ttl-error" }, longError),
+              h("p", { className: "dsc-hint", id: domId("dsc-long-ttl-hint") }, t("ttlLongHint")),
+              parsed.longValid ? null : h("p", { className: "dsc-error", id: domId("dsc-long-ttl-error") }, longError),
             ),
           ),
         ),
         props.showHistory ? h(SkillHistoryPanel, { connection: props.connection, locale: props.locale }) : null,
         longStayConfirmOpen ? h(LongStayConfirmDialog, {
           dictionary,
-          onCancel: () => setLongStayConfirmOpen(false),
-          onConfirm: () => {
-            setLongStayConfirmOpen(false);
-            updateDraft({ longStayEnabled: true });
-          },
+          onCancel: closeLongStayConfirm,
+          onConfirm: confirmLongStay,
         }) : null,
         h("div", { className: "dsc-help-layer", key: "help-layer" }),
       );
@@ -2311,10 +2774,47 @@ window.__ModuleLoader__.load({
 
     return {
       inject: ["slots", "connection"],
+      __test: {
+        snapshotFieldMatches,
+        settingsEqual,
+        settingsAppliedToSnapshot,
+        normalizeSettings,
+        normalizeLifecycleSettings,
+        toDraft,
+        parseDraft,
+        nextLifecycleRefreshDelay,
+        safeExternalUrl,
+        isRecordGoneError,
+        shortenPath,
+        pruneHistoryView,
+        ensureSharedStyle,
+        requestTailRefresh,
+        clearTailRefresh,
+        computeTailMenuPosition,
+        bumpTailRevision,
+        subscribeTailEvents,
+        getTailRevision,
+        trackPendingSetter,
+        prunePendingSetters,
+        historyView,
+        moduleState: () => ({
+          tailListeners: tailEvents.listeners.size,
+          detailListeners: detailStore.listeners.size,
+          detail: detailStore.detail,
+          pendingSetters: pendingSetters.size,
+          refreshScheduled: tailScheduler.timer !== undefined,
+          historyView: { ...historyView },
+        }),
+      },
       apply(ctx) {
         const locale = typeof ctx.get === "function" ? ctx.get("locale") : undefined;
         const connection = ctx.connection ?? (typeof ctx.get === "function" ? ctx.get("connection") : undefined);
         const scope = resolveScope(ctx);
+        const disposers = [];
+        const track = (result) => {
+          if (typeof result === "function") disposers.push(result);
+          return result;
+        };
         detailLauncher.open = (panelId) => {
           try {
             const layout = typeof ctx.get === "function" ? ctx.get("layout") : undefined;
@@ -2325,20 +2825,20 @@ window.__ModuleLoader__.load({
           const lang = currentLanguage(locale);
           return (COPY[lang] || COPY.en).sectionTitle;
         };
-        ctx.slots.inject("settings.section", () => ctx.slots.register({
+        track(ctx.slots.inject("settings.section", () => ctx.slots.register({
           name: "settings.section",
           id: SECTION_ID,
           order: 250,
           label: title,
           inject: () => ({ scope, locale, connection }),
-        }, SettingsSection), "dsh-skill-scout: settings section");
-        ctx.slots.inject("settings.section.icon", () => ctx.slots.register({
+        }, SettingsSection), "dsh-skill-scout: settings section"));
+        track(ctx.slots.inject("settings.section.icon", () => ctx.slots.register({
           name: "settings.section.icon",
           id: SECTION_ID,
           order: 250,
           inject: () => ({}),
-        }, SettingsIcon), "dsh-skill-scout: settings section icon");
-        ctx.slots.inject("conversation.chat.turnTail", () => ctx.slots.register({
+        }, SettingsIcon), "dsh-skill-scout: settings section icon"));
+        track(ctx.slots.inject("conversation.chat.turnTail", () => ctx.slots.register({
           name: "conversation.chat.turnTail",
           id: "skill-scout/temporary-skills",
           order: 110,
@@ -2351,8 +2851,8 @@ window.__ModuleLoader__.load({
               locale,
             };
           },
-        }, TemporarySkillsTail), "dsh-skill-scout: temporary skills turn tail");
-        ctx.slots.inject("main", () => ctx.slots.register({
+        }, TemporarySkillsTail), "dsh-skill-scout: temporary skills turn tail"));
+        track(ctx.slots.inject("main", () => ctx.slots.register({
           name: "main",
           key: WORKSPACE_PANEL_ID,
           inject: () => ({
@@ -2366,14 +2866,28 @@ window.__ModuleLoader__.load({
               } catch {}
             },
           }),
-        }, SkillWorkspace), "dsh-skill-scout: skill scout workspace");
-        ctx.slots.inject("sidebar.panellist", () => ctx.slots.register({
+        }, SkillWorkspace), "dsh-skill-scout: skill scout workspace"));
+        track(ctx.slots.inject("sidebar.panellist", () => ctx.slots.register({
           name: "sidebar.panellist",
           id: WORKSPACE_PANEL_ID,
           order: 26,
           label: title,
           inject: () => ({}),
-        }, SkillWorkspaceIcon), "dsh-skill-scout: sidebar entry");
+        }, SkillWorkspaceIcon), "dsh-skill-scout: sidebar entry"));
+        return () => {
+          for (const dispose of disposers.splice(0)) {
+            try { dispose(); } catch {}
+          }
+          detailLauncher.open = null;
+          tailEvents.listeners.clear();
+          detailStore.detail = null;
+          detailStore.listeners.clear();
+          pendingSetters.clear();
+          historyView.workspaceKey = "";
+          historyView.sessionKey = "";
+          historyView.query = "";
+          clearTailRefresh();
+        };
       },
     };
   },
