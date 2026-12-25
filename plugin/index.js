@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,7 +30,7 @@ import {
 const execFileAsync = promisify(execFile);
 
 export const name = "dsh-skill-scout";
-export const PLUGIN_VERSION = "1.7.4";
+export const PLUGIN_VERSION = "1.7.5";
 
 export const SETTINGS_LIMITS = Object.freeze({
   minDownloads: { min: 100, max: 10_000_000 },
@@ -210,6 +210,62 @@ function saveActivity(data) {
   saveTurnActivity(activityRoot(), data);
 }
 
+const LEDGER_LOCK_FILE = "turn-skills.json.lock";
+/** Tunable so tests can shorten the waits; a lock left by a crash is broken after staleMs. */
+export const ledgerLockConfig = { timeoutMs: 3000, staleMs: 15_000, retryMs: 15 };
+let ledgerLockDepth = 0;
+const ledgerLockWaiter = new Int32Array(new SharedArrayBuffer(4));
+
+function ledgerLockPath() {
+  return join(activityRoot(), LEDGER_LOCK_FILE);
+}
+
+/**
+ * Cross-process advisory lock around ledger read-modify-write sequences, so
+ * two DSH processes (or a sweep and a tool call) cannot lose each other's
+ * updates. Re-entrant inside one process; a lock left behind by a crashed
+ * process is broken after staleMs; an unwritable directory or an exhausted
+ * wait degrades to no locking instead of blocking the host.
+ */
+function acquireLedgerLock() {
+  if (ledgerLockDepth > 0) {
+    ledgerLockDepth += 1;
+    return () => { ledgerLockDepth -= 1; };
+  }
+  const file = ledgerLockPath();
+  try { mkdirSync(activityRoot(), { recursive: true, mode: 0o700 }); } catch {}
+  const deadline = Date.now() + Math.max(0, ledgerLockConfig.timeoutMs);
+  for (;;) {
+    try {
+      closeSync(openSync(file, "wx"));
+      ledgerLockDepth = 1;
+      return () => {
+        ledgerLockDepth = 0;
+        try { unlinkSync(file); } catch {}
+      };
+    } catch (error) {
+      if (error?.code !== "EEXIST") return () => {};
+      try {
+        if (Date.now() - statSync(file).mtimeMs > ledgerLockConfig.staleMs) {
+          try { unlinkSync(file); } catch {}
+          continue;
+        }
+      } catch {}
+      if (Date.now() >= deadline) return () => {};
+      Atomics.wait(ledgerLockWaiter, 0, 0, Math.max(1, ledgerLockConfig.retryMs));
+    }
+  }
+}
+
+export function withLedgerLock(fn) {
+  const release = acquireLedgerLock();
+  try {
+    return fn();
+  } finally {
+    release();
+  }
+}
+
 export function currentTurnForExec(exec) {
   try {
     const events = exec?.agent?.session?.snapshotEvents?.();
@@ -240,11 +296,13 @@ export function recordTurnSkillOutcome(exec, input, run, options = {}) {
  * an `untracked:<candidate>` ledger session instead of leaking silently.
  */
 export function recordTurnSkillOutcomeDetailed(exec, input, run, options = {}) {
-  try {
-    return recordTurnSkillOutcomeUnsafe(exec, input, run, options);
-  } catch {
-    return { recorded: false, untracked: false, reason: "error" };
-  }
+  return withLedgerLock(() => {
+    try {
+      return recordTurnSkillOutcomeUnsafe(exec, input, run, options);
+    } catch {
+      return { recorded: false, untracked: false, reason: "error" };
+    }
+  });
 }
 
 export const UNTRACKED_ACTIVATION_NOTE =
@@ -257,6 +315,10 @@ export const UNTRACKED_ACTIVATION_NOTE =
  * expire it.
  */
 export function recordUntrackedActivation(candidateId, options = {}) {
+  return withLedgerLock(() => recordUntrackedActivationLocked(candidateId, options));
+}
+
+function recordUntrackedActivationLocked(candidateId, options = {}) {
   const id = typeof candidateId === "string" ? candidateId : "";
   const sessionId = id ? `untracked:${id}` : "";
   try {
@@ -358,6 +420,10 @@ export function readTurnSkills(sessionId, requestedTurn = undefined) {
 }
 
 export function touchSessionActivity(sessionId, options = {}) {
+  return withLedgerLock(() => touchSessionActivityLocked(sessionId, options));
+}
+
+function touchSessionActivityLocked(sessionId, options = {}) {
   try {
     if (typeof sessionId !== "string" || !SAFE_SESSION_ID.test(sessionId)) return false;
     const nowMs = typeof options.nowMs === "number" && Number.isFinite(options.nowMs) ? options.nowMs : Date.now();
@@ -375,6 +441,10 @@ export function touchSessionActivity(sessionId, options = {}) {
  * quarantine copy survives while any other session still holds an active row.
  */
 export function cleanupSessionActivity(sessionId, options = {}) {
+  return withLedgerLock(() => cleanupSessionActivityLocked(sessionId, options));
+}
+
+function cleanupSessionActivityLocked(sessionId, options = {}) {
   try {
     if (typeof sessionId !== "string" || !SAFE_SESSION_ID.test(sessionId)) return { changed: false, removed: [], kept: [] };
     const nowMs = typeof options.nowMs === "number" && Number.isFinite(options.nowMs) ? options.nowMs : Date.now();
@@ -389,6 +459,10 @@ export function cleanupSessionActivity(sessionId, options = {}) {
 }
 
 export function sweepExpiredActivity(options = {}) {
+  return withLedgerLock(() => sweepExpiredActivityLocked(options));
+}
+
+function sweepExpiredActivityLocked(options = {}) {
   try {
     const nowMs = typeof options.nowMs === "number" && Number.isFinite(options.nowMs) ? options.nowMs : Date.now();
     const settings = normalizeConfig(options.settings ?? DEFAULT_SETTINGS);
@@ -408,6 +482,10 @@ export function sweepExpiredActivity(options = {}) {
 }
 
 export function setSkillMode(input = {}) {
+  return withLedgerLock(() => setSkillModeLocked(input));
+}
+
+function setSkillModeLocked(input = {}) {
   try {
     const sessionId = typeof input.sessionId === "string" ? input.sessionId : "";
     const candidateId = typeof input.candidateId === "string" ? input.candidateId : "";
@@ -1283,17 +1361,21 @@ function registerTools(ctx, settings) {
     // or another session's activation may land in between. A ledger that could
     // not be read proves nothing about ownership, so nothing is deleted then.
     const loadLedger = () => {
-      const state = readActivityState();
-      if (state.corrupt) return { ok: false, data: state.data };
-      if (reconcileTurnActivityChanged(state.data, quarantineRoot())) saveActivity(state.data);
-      return { ok: true, data: state.data };
+      return withLedgerLock(() => {
+        const state = readActivityState();
+        if (state.corrupt) return { ok: false, data: state.data };
+        if (reconcileTurnActivityChanged(state.data, quarantineRoot())) saveActivity(state.data);
+        return { ok: true, data: state.data };
+      });
     };
     const markSession = (candidateId) => {
-      const ledger = loadLedger();
-      if (!ledger.ok) return false;
-      const changed = markSessionCandidateCleaned(ledger.data, sessionId, candidateId, "manual", Date.now());
-      if (changed) saveActivity(ledger.data);
-      return changed;
+      return withLedgerLock(() => {
+        const ledger = loadLedger();
+        if (!ledger.ok) return false;
+        const changed = markSessionCandidateCleaned(ledger.data, sessionId, candidateId, "manual", Date.now());
+        if (changed) saveActivity(ledger.data);
+        return changed;
+      });
     };
     const retainedResult = (candidateId, reason, note) => formatToolResult(
       0,

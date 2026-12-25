@@ -1034,9 +1034,10 @@ class ReviewGateAndCleanupTests(unittest.TestCase):
                         cid, ["SKILL.md", "scripts/table.py"], "Reviewed the code files but not the rest."
                     )
                 self.assertIn("notes", str(ctx.exception))
+                notes_name = "NOTES" if ss._paths_case_insensitive() else "notes"
                 ok = ss.activate_candidate(
                     cid,
-                    ["./SKILL.md", "scripts\\table.py", ".eslintrc.json", "NOTES"],
+                    ["./SKILL.md", "scripts\\table.py", ".eslintrc.json", notes_name],
                     "Read every staged file including the dotfile config and the plain text helper.",
                 )
                 self.assertEqual(ok["status"], "active_temp")
@@ -1048,6 +1049,66 @@ class ReviewGateAndCleanupTests(unittest.TestCase):
                     "Second activation of the same staged candidate for this test.",
                 )
                 self.assertTrue(again["reactivated"])
+
+    def test_reviewed_paths_are_case_sensitive_on_case_sensitive_systems(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            state = Path(td) / "state"
+            cid, skill, report = self._make_candidate(state)
+            write(skill / "notes", "plain text helper\n")
+            report["files"] = ss.manifest_files(skill)
+            report["audit"] = ss.audit_directory(skill)
+            write(state / "quarantine" / cid / "report.json", json.dumps(report, ensure_ascii=False, indent=2))
+            with mock.patch.dict(os.environ, {"SKILL_SCOUT_HOME": str(state)}), \
+                 mock.patch.object(ss, "_paths_case_insensitive", return_value=False):
+                with self.assertRaises(ss.GateError) as ctx:
+                    ss.activate_candidate(
+                        cid,
+                        ["SKILL.md", "scripts/table.py", "NOTES"],
+                        "Reviewed the code files and a differently cased name.",
+                    )
+                self.assertIn("notes", str(ctx.exception))
+                ok = ss.activate_candidate(
+                    cid,
+                    ["SKILL.md", "scripts/table.py", "notes"],
+                    "Read every staged file using the exact path names.",
+                )
+                self.assertEqual(ok["status"], "active_temp")
+
+    def test_symlinked_quarantine_root_and_candidate_are_refused_for_staging(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            state = Path(td) / "state"
+            real = Path(td) / "real-quarantine"
+            real.mkdir(parents=True)
+            state.mkdir(parents=True)
+            try:
+                (state / "quarantine").symlink_to(real, target_is_directory=True)
+            except (OSError, NotImplementedError) as exc:
+                self.skipTest(f"symlinks are unavailable here: {exc}")
+            archive = zip_bytes([("pkg/SKILL.md", "---\nname: x\ndescription: x\n---\n", None)])
+            with mock.patch.dict(os.environ, {"SKILL_SCOUT_HOME": str(state)}):
+                with self.assertRaises(ss.ScoutError):
+                    ss._candidate_dir("cand-x")
+                with self.assertRaises(ss.ScoutError):
+                    ss._stage_and_audit(
+                        candidate_id="cand-x",
+                        target="clawhub:alice/x@1.0.0",
+                        source="clawhub",
+                        archive=archive,
+                        skill_meta={},
+                        skill_extra={"slug": "x", "owner": "alice", "version": "1.0.0"},
+                        reputation={"eligible": True, "reasons": []},
+                    )
+            other = Path(td) / "state2"
+            (other / "quarantine").mkdir(parents=True)
+            elsewhere = Path(td) / "elsewhere"
+            elsewhere.mkdir()
+            try:
+                (other / "quarantine" / "cand-y").symlink_to(elsewhere, target_is_directory=True)
+            except (OSError, NotImplementedError) as exc:
+                self.skipTest(f"symlinks are unavailable here: {exc}")
+            with mock.patch.dict(os.environ, {"SKILL_SCOUT_HOME": str(other)}):
+                with self.assertRaises(ss.ScoutError):
+                    ss._candidate_dir("cand-y")
 
     def test_cleanup_refuses_an_active_temporary_activation_without_force(self) -> None:
         with tempfile.TemporaryDirectory() as td:

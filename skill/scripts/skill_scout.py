@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 
-VERSION = "1.5.2"
+VERSION = "1.5.3"
 SCHEMA_VERSION = 1
 USER_AGENT = f"skill-scout/{VERSION} (local skill safety helper)"
 DEFAULT_TIMEOUT = 25
@@ -1941,7 +1941,8 @@ def audit_directory(root: Path | str) -> dict[str, Any]:
                             "medium",
                             rel,
                             lineno,
-                            f"Line is {len(line)} characters (> {_LINE_SCAN_WINDOW}); it was scanned in full and still needs a complete manual read.",
+                            f"Line is {len(line)} characters (> {_LINE_SCAN_WINDOW}); it was scanned in full "
+                            f"(extremely long lines in overlapping {_LINE_SCAN_WINDOW}-character windows) and still needs a complete manual read.",
                             line[:_LINE_SCAN_WINDOW],
                         ))
                     else:
@@ -2145,6 +2146,10 @@ def _stage_and_audit(
     repository_signals: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     record_dir = quarantine_root() / candidate_id
+    if quarantine_root().is_symlink():
+        raise ScoutError("refusing a symlinked quarantine root")
+    if record_dir.is_symlink():
+        raise ScoutError("refusing a symlinked candidate directory")
     if record_dir.exists():
         raise ScoutError(f"candidate record already exists: {candidate_id}")
     # The quarantine root itself is created private too; a leaf-only mode would
@@ -2615,6 +2620,11 @@ def inspect_target(target: str, *, thresholds: dict[str, Any] | None = None) -> 
 def _candidate_dir(candidate_id: str) -> Path:
     if not _SAFE_CID_RE.fullmatch(candidate_id):
         raise ScoutError("invalid candidate id")
+    root = quarantine_root()
+    if root.is_symlink():
+        raise ScoutError("refusing a symlinked quarantine root")
+    if (root / candidate_id).is_symlink():
+        raise ScoutError("refusing a symlinked candidate directory")
     base = quarantine_root().resolve()
     rec = (base / candidate_id).resolve()
     try:
@@ -2643,6 +2653,17 @@ def _normalize_review_path(value: str) -> str:
     """Normalize a reviewed-files path for comparison only (never for display)."""
     text = str(value).replace("\\", "/").strip()
     return re.sub(r"^(?:\./)+", "", text)
+
+
+def _paths_case_insensitive() -> bool:
+    """Whether reviewed paths may be matched case-insensitively on this platform.
+
+    Windows and macOS ignore path case by default, so "NOTES" and "notes" are the
+    same file there. On case-sensitive systems only an exact name may stand in
+    for a staged file, otherwise a differently-cased name could satisfy the
+    review gate for a file the reviewer never opened.
+    """
+    return os.name == "nt" or sys.platform == "darwin"
 
 
 def activate_candidate(
@@ -2688,22 +2709,35 @@ def activate_candidate(
     if verdict == "REVIEW" and not acknowledge_review:
         raise GateError("static audit returned REVIEW; read the findings and rerun activate with --acknowledge-review after manual review")
     reviewed_raw = [str(p) for p in reviewed_files if str(p).strip()]
-    reviewed: dict[str, str] = {}
+    case_insensitive = _paths_case_insensitive()
+    exact_reviewed: dict[str, str] = {}
+    folded_reviewed: dict[str, str] = {}
     for original in reviewed_raw:
-        reviewed.setdefault(_normalize_review_path(original).casefold(), original)
+        normalized = _normalize_review_path(original)
+        exact_reviewed.setdefault(normalized, original)
+        folded_reviewed.setdefault(normalized.casefold(), original)
     audit_files = fresh_audit.get("files", {}) if isinstance(fresh_audit.get("files"), dict) else {}
-    required: dict[str, str] = {_normalize_review_path("SKILL.md").casefold(): "SKILL.md"}
+    required: dict[str, str] = {_normalize_review_path("SKILL.md"): "SKILL.md"}
     for rel, info in audit_files.items():
         if (info or {}).get("kind") in ("code", "active-text", "config", "text"):
-            required.setdefault(_normalize_review_path(rel).casefold(), rel)
-    missing = sorted(display for key, display in required.items() if key not in reviewed)
+            required.setdefault(_normalize_review_path(rel), rel)
+
+    def _reviewed(key: str) -> bool:
+        return key in exact_reviewed or (case_insensitive and key.casefold() in folded_reviewed)
+
+    missing = sorted(display for key, display in required.items() if not _reviewed(key))
     if missing:
         raise GateError(
             "manual review must cover SKILL.md and every code/active-text/config/text file; missing: "
             + ", ".join(missing)
         )
-    file_keys = {_normalize_review_path(rel).casefold() for rel in audit_files}
-    extra = sorted(original for key, original in reviewed.items() if key not in file_keys)
+    exact_files = {_normalize_review_path(rel) for rel in audit_files}
+    folded_files = {key.casefold() for key in exact_files}
+    extra = sorted(
+        original
+        for key, original in exact_reviewed.items()
+        if key not in exact_files and not (case_insensitive and key.casefold() in folded_files)
+    )
     if extra:
         raise GateError("reviewed-files contains unknown paths: " + ", ".join(extra))
     notes_clean = sanitize_text(notes, 2000)

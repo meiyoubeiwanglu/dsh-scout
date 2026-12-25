@@ -34,7 +34,8 @@
 - 解包前先校验整个 ZIP：拒绝路径穿越、绝对路径/盘符、UNC、NTFS 保留设备名、符号链接/特殊文件、加密成员、重复（大小写不敏感）路径，以及超过 800 文件、25 MB 解压总量、8 MB 单文件或 50 MB 压缩包的归档；只保留单个共同外层目录下的内容。
 - 解包后逐文件计算 SHA-256，ClawHub 额外与被下载版本声明的文件哈希比对，不一致记为 `integrity-mismatch`（high）。任何暂存文件在 `inspect` 后被改动，`activate` 都会因清单不一致拒绝。
 - 发布方哈希比对会先对期望路径做与解包一致的归一（原路径 → 去掉单一外层目录 → 去掉 `include_subpath` 前缀 → 唯一后缀匹配），避免因外层目录剥离产生假 `integrity-mismatch`；`integrity.status` 成功值为 `ok`，`files_checked` 为实际比对数。
-- `activate` 的必需复核集合包含 `SKILL.md` 与全部 `code`/`active-text`/`config`/`text` 文件（`text` 为无扩展名、无 shebang 的文本文件）；`--reviewed-files` 路径可带 `./` 前缀或反斜杠，比较时大小写不敏感，报错仍显示原始路径名；路径含逗号时用 `--reviewed-files-json '["a","b,1"]'`（插件工具固定使用 JSON 形式，单次最多 1000 条）。
+- `activate` 的必需复核集合包含 `SKILL.md` 与全部 `code`/`active-text`/`config`/`text` 文件（`text` 为无扩展名、无 shebang 的文本文件）；`--reviewed-files` 路径可带 `./` 前缀或反斜杠，报错仍显示原始路径名；在大小写敏感的系统（Linux 等）上路径必须与暂存文件大小写完全一致，Windows/macOS 允许大小写不敏感匹配；路径含逗号时用 `--reviewed-files-json '["a","b,1"]'`（插件工具固定使用 JSON 形式，单次最多 1000 条）。
+- 暂存（`inspect`）与激活路径与 `cleanup` 一样拒绝符号链接化的隔离根与候选目录。
 - `cleanup <id>` 只删除隔离区该候选目录；`cleanup --all` 只清空隔离区，绝不遍历或删除已安装技能。两者都拒绝符号链接化的隔离根与候选目录。存在活跃临时激活（`activation.json.status == "active_temp"`，或该文件存在但无法读取/解析——保守视为仍在使用）时：单候选必须显式 `--force`；`--all` 必须显式 `--skip-active`（保留活跃候选，输出 `skipped_active`）或 `--force`（全部删除）。`--all` 另接受 `--retain`（JSON 数组）：宿主把它仍引用的候选 id 传下来，这些 id 即使缺少 `activation.json` 也会被保留，除非 `--force`。
 - 隔离区目录以 `0o700` 创建，报告/激活 JSON 尽力设为 `0o600`（Windows 下无实际效果）。
 - 损坏或恶意归档在读取条目阶段抛出的 `BadZipFile`/`RuntimeError`/`NotImplementedError`/`OSError`/`EOFError` 统一转为 `ArchiveRejected`；未预期的内部错误由 `main` 兜底为结构化 `{"error": "internal-error", ...}`（退出码 5，`GateError`=3、`ScoutError`=4 不变）。

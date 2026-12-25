@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,6 +19,7 @@ import {
   cleanupSessionActivity,
   currentTurnForExec,
   formatToolResult,
+  ledgerLockConfig,
   makeRoutingGuidance,
   makeToolParameters,
   normalizeConfig,
@@ -33,6 +34,7 @@ import {
   setSkillMode,
   stripFrontmatter,
   sweepExpiredActivity,
+  touchSessionActivity,
   validateToolArgs,
   verifyDeletedSessionAndCleanup,
 } from "../index.js";
@@ -1496,4 +1498,49 @@ test("manual cleanup through the tool never deletes a copy another session still
     else process.env.SKILL_SCOUT_PYTHON = previousPython;
     for (const effect of [...ctx.effects].reverse()) effect.dispose?.();
   }
+}));
+
+test("ledger mutations take a cross-process lock and never block forever", withScoutState(async (state) => {
+  const lockFile = join(state, "turn-skills.json.lock");
+  const at = "2026-12-24T12:00:00.000Z";
+  const t0 = Date.parse(at);
+  // 1) A normal mutation leaves no lock behind.
+  assert.equal(recordTurnSkillOutcome(execFor("session-lock-a", 1), { command: "activate" }, okRun(activationOutput("cand-lock-001", "lock", at)), { nowMs: t0 }), true);
+  assert.equal(existsSync(lockFile), false);
+
+  // 2) A lock left behind by a crashed process is broken once it is stale.
+  writeFileSync(lockFile, "");
+  const stale = new Date(Date.now() - 60_000);
+  utimesSync(lockFile, stale, stale);
+  assert.equal(touchSessionActivity("session-lock-a"), true);
+  assert.equal(existsSync(lockFile), false);
+
+  // 3) A fresh lock held elsewhere makes the mutation wait, then proceed
+  //    without touching the foreign lock file.
+  const previous = { ...ledgerLockConfig };
+  ledgerLockConfig.timeoutMs = 120;
+  ledgerLockConfig.retryMs = 10;
+  ledgerLockConfig.staleMs = 60_000;
+  try {
+    writeFileSync(lockFile, "");
+    const started = Date.now();
+    assert.equal(touchSessionActivity("session-lock-a"), true);
+    assert.ok(Date.now() - started >= 100, "the mutation must wait for the foreign lock");
+    assert.equal(existsSync(lockFile), true);
+  } finally {
+    Object.assign(ledgerLockConfig, previous);
+    rmSync(lockFile, { force: true });
+  }
+
+  // 4) Re-entrant: the untracked fallback runs inside the locked bookkeeping call.
+  stageQuarantine(state, "cand-lock-002", at);
+  const detailed = recordTurnSkillOutcomeDetailed(
+    { agent: { id: "bad session id" } },
+    { command: "activate", candidate_id: "cand-lock-002" },
+    okRun(activationOutput("cand-lock-002", "lock2", at)),
+    { nowMs: t0 },
+  );
+  assert.equal(detailed.untracked, true);
+  assert.equal(readTurnSkills("untracked:cand-lock-002")[0].skills[0].status, "active");
+  assert.equal(existsSync(lockFile), false);
 }));

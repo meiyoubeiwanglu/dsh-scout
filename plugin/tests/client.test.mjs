@@ -283,7 +283,7 @@ test("pending config setters stay bounded even when a host never settles them", 
   assert.equal(T.moduleState().pendingSetters, 0);
 });
 
-test("apply returns a cleanup that disposes slots and clears module state", () => {
+test("apply returns a cleanup that disposes slots and resets state without stranding mounted components", () => {
   let disposeCount = 0;
   const registrations = [];
   const ctx = {
@@ -313,9 +313,10 @@ test("apply returns a cleanup that disposes slots and clears module state", () =
   dispose();
   assert.equal(disposeCount, 5);
   const after = T.moduleState();
-  assert.equal(after.tailListeners, 0);
-  assert.equal(after.detailListeners, 0);
-  assert.equal(after.detail, null);
+  // Listeners and the open detail stay with mounted components, which
+  // unsubscribe on unmount; clearing them here would strand a live panel.
+  assert.equal(after.tailListeners, before.tailListeners);
+  assert.equal(after.detailListeners, before.detailListeners);
   assert.equal(after.pendingSetters, 0);
   assert.equal(after.refreshScheduled, false);
   assert.deepEqual(after.historyView, { workspaceKey: "", sessionKey: "", query: "" });
