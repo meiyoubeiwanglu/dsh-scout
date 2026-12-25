@@ -30,7 +30,7 @@ import {
 const execFileAsync = promisify(execFile);
 
 export const name = "dsh-skill-airlock";
-export const PLUGIN_VERSION = "1.8.0";
+export const PLUGIN_VERSION = "1.8.1";
 
 export const SETTINGS_LIMITS = Object.freeze({
   minDownloads: { min: 100, max: 10_000_000 },
@@ -683,8 +683,17 @@ function rpcError(code, message) {
 }
 
 function registerTurnSkillsRpc(ctx, settings) {
-  ctx.inject(["connection"], (connectionCtx) => {
-    const connection = connectionCtx?.connection ?? (typeof connectionCtx?.get === "function" ? connectionCtx.get("connection") : undefined);
+  // DSH starts `connection` before its `webServer` is ready. HostConnectionService
+  // requires the caller context to see `webServer` when rpc.handle() registers
+  // its route; injecting only `connection` makes that registration throw once
+  // during startup and the channel is never retried. Wait for both services and
+  // carry the resolved webServer on the context passed to connection, matching
+  // the pattern used by DSH's own built-in plugins.
+  ctx.inject(["connection", "webServer"], (webContext) => {
+    let webServer;
+    try { webServer = typeof webContext?.get === "function" ? webContext.get("webServer") : webContext?.webServer; } catch {}
+    const carrier = webServer !== undefined && typeof webContext?.extend === "function" ? webContext.extend({ webServer }) : webContext;
+    const connection = carrier?.connection ?? (typeof carrier?.get === "function" ? carrier.get("connection") : undefined);
     if (!connection?.rpc || typeof connection.rpc.handle !== "function") return;
     const handler = (endpoint, payload) => {
       const publicSettings = normalizeConfig(settings);
@@ -753,7 +762,8 @@ function registerTurnSkillsRpc(ctx, settings) {
       const off = connection.rpc.handle(TURN_SKILLS_CHANNEL, handler);
       return typeof off === "function" ? off : undefined;
     };
-    if (typeof ctx?.effect === "function") ctx.effect(register, "skill-airlock turn-skills rpc");
+    if (typeof webContext?.effect === "function") webContext.effect(register, "skill-airlock turn-skills rpc");
+    else if (typeof ctx?.effect === "function") ctx.effect(register, "skill-airlock turn-skills rpc");
     else register();
   });
 }

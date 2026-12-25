@@ -4,7 +4,7 @@ window.__ModuleLoader__.load({
     const React = require("react");
     const h = React.createElement;
 
-    const PLUGIN_VERSION = "1.8.0";
+    const PLUGIN_VERSION = "1.8.1";
     const SECTION_ID = "skill-airlock";
     // Releases up to 1.7.5 registered the settings section under "skill-scout".
     // The host settings namespace follows the id of the running profile entry,
@@ -1833,23 +1833,31 @@ window.__ModuleLoader__.load({
       };
       const listeners = new Set();
       let wired = false;
+      let disposed = false;
+      const wiredOffs = [];
       const notify = () => {
         for (const listener of Array.from(listeners)) {
           try { listener(); } catch {}
         }
       };
       const wire = () => {
-        if (wired) return;
+        if (wired || disposed) return;
         wired = true;
         for (const key of SCOPE_KEYS) {
           const controller = controllerFor(key);
           if (controller && typeof controller.subscribe === "function") {
-            try { controller.subscribe(notify); } catch {}
+            try {
+              const off = controller.subscribe(notify);
+              if (typeof off === "function") wiredOffs.push(off);
+            } catch {}
           }
         }
         try {
           const face = typeof forms.describe === "function" ? forms.describe() : undefined;
-          if (face && typeof face.subscribe === "function") face.subscribe(notify);
+          if (face && typeof face.subscribe === "function") {
+            const off = face.subscribe(notify);
+            if (typeof off === "function") wiredOffs.push(off);
+          }
         } catch {}
       };
       const active = () => {
@@ -1858,19 +1866,137 @@ window.__ModuleLoader__.load({
       };
       return {
         getSnapshot() {
+          if (disposed) return FALLBACK_SNAPSHOT;
           const controller = active();
           if (!controller) return FALLBACK_SNAPSHOT;
           try { return controller.getSnapshot() ?? FALLBACK_SNAPSHOT; } catch { return FALLBACK_SNAPSHOT; }
         },
         subscribe(listener) {
+          if (disposed) return () => {};
           wire();
           listeners.add(listener);
           return () => listeners.delete(listener);
         },
         set(field, value) {
+          if (disposed) return Promise.resolve(false);
           const controller = active();
           if (!controller || typeof controller.set !== "function") return Promise.resolve(false);
           try { return Promise.resolve(controller.set(field, value)); } catch (error) { return Promise.reject(error); }
+        },
+        dispose() {
+          if (disposed) return;
+          disposed = true;
+          listeners.clear();
+          for (const off of wiredOffs.splice(0)) {
+            try { off(); } catch {}
+          }
+        },
+      };
+    }
+
+    /**
+     * `configForms` is provided by DSH's settings UI, which can finish loading
+     * after this immediately-loaded plugin activates. Resolving it only once at
+     * apply time leaves the page permanently on FALLBACK_SNAPSHOT (read-only /
+     * unavailable). Keep a live facade: when the host supports Cordis
+     * injection, bind only inside ctx.inject(["configForms"]) (whether the
+     * service arrives before or after activation), switch in with a React
+     * notification, and release every subscription on replacement/dispose.
+     * Only legacy hosts without ctx.inject bind synchronously from ctx.get().
+     */
+    function createLiveScope(ctx) {
+      const listeners = new Set();
+      let innerScope = null;
+      let innerOff = null;
+      let disposed = false;
+      const notify = () => {
+        for (const listener of Array.from(listeners)) {
+          try { listener(); } catch {}
+        }
+      };
+      const bind = (forms) => {
+        if (disposed || !forms || typeof forms.get !== "function") return null;
+        const oldOff = innerOff;
+        const oldScope = innerScope;
+        const next = resolveScope({ get: (name) => (name === "configForms" ? forms : undefined) });
+        innerScope = next;
+        innerOff = null;
+        if (typeof oldOff === "function") {
+          try { oldOff(); } catch {}
+        }
+        if (oldScope && oldScope !== next && typeof oldScope.dispose === "function") {
+          try { oldScope.dispose(); } catch {}
+        }
+        try { innerOff = next.subscribe(notify); } catch { innerOff = null; }
+        notify();
+        return next;
+      };
+      const unbind = (expected) => {
+        if (expected !== undefined && expected !== innerScope) return;
+        const oldOff = innerOff;
+        const oldScope = innerScope;
+        innerScope = null;
+        innerOff = null;
+        if (typeof oldOff === "function") {
+          try { oldOff(); } catch {}
+        }
+        if (oldScope && typeof oldScope.dispose === "function") {
+          try { oldScope.dispose(); } catch {}
+        }
+        notify();
+      };
+      try {
+        if (typeof ctx?.inject === "function") {
+          ctx.inject(["configForms"], (formsCtx) => {
+            let forms;
+            try {
+              forms = formsCtx?.configForms ?? (typeof formsCtx?.get === "function" ? formsCtx.get("configForms") : undefined);
+            } catch {}
+            if (!forms || typeof forms.get !== "function") return;
+            const install = () => {
+              const next = bind(forms);
+              return () => unbind(next);
+            };
+            if (typeof formsCtx?.effect === "function") formsCtx.effect(install, "dsh-skill-airlock: configForms scope");
+            else install();
+          });
+        } else {
+          // Legacy/lightweight hosts without Cordis injection: bind immediately
+          // when the service already exists; apply's cleanup calls dispose().
+          const initial = typeof ctx?.get === "function" ? ctx.get("configForms") : undefined;
+          if (initial && typeof initial.get === "function") bind(initial);
+        }
+      } catch {}
+      return {
+        getSnapshot() {
+          if (disposed) return FALLBACK_SNAPSHOT;
+          if (!innerScope) return FALLBACK_SNAPSHOT;
+          try { return innerScope.getSnapshot() ?? FALLBACK_SNAPSHOT; } catch { return FALLBACK_SNAPSHOT; }
+        },
+        subscribe(listener) {
+          if (disposed) return () => {};
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+        set(field, value) {
+          if (disposed) return Promise.resolve(false);
+          if (!innerScope) return Promise.resolve(false);
+          return innerScope.set(field, value);
+        },
+        dispose() {
+          if (disposed) return;
+          const oldOff = innerOff;
+          const oldScope = innerScope;
+          innerScope = null;
+          innerOff = null;
+          if (typeof oldOff === "function") {
+            try { oldOff(); } catch {}
+          }
+          if (oldScope && typeof oldScope.dispose === "function") {
+            try { oldScope.dispose(); } catch {}
+          }
+          disposed = true;
+          listeners.clear();
         },
       };
     }
@@ -2944,6 +3070,7 @@ window.__ModuleLoader__.load({
         subscribeTailEvents,
         getTailRevision,
         resolveScope,
+        createLiveScope,
         trackPendingSetter,
         prunePendingSetters,
         historyView,
@@ -2959,12 +3086,13 @@ window.__ModuleLoader__.load({
       apply(ctx) {
         const locale = typeof ctx.get === "function" ? ctx.get("locale") : undefined;
         const connection = ctx.connection ?? (typeof ctx.get === "function" ? ctx.get("connection") : undefined);
-        const scope = resolveScope(ctx);
+        const scope = createLiveScope(ctx);
         const disposers = [];
         const track = (result) => {
           if (typeof result === "function") disposers.push(result);
           return result;
         };
+        track(() => scope.dispose());
         detailLauncher.open = (panelId) => {
           try {
             const layout = typeof ctx.get === "function" ? ctx.get("layout") : undefined;

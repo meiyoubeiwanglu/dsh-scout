@@ -189,6 +189,120 @@ test("resolveScope binds the served namespace and follows the host mirror instea
   assert.equal(await none.set("minStars", 30), false);
 });
 
+test("createLiveScope waits for configForms provided after plugin activation and then binds and notifies", async () => {
+  const writes = [];
+  const ready = { value: { minStars: 26, exploratoryMode: true }, writable: true, status: "ready" };
+  let activeSubscriptions = 0;
+  let controllerSubscriptions = 0;
+  let faceSubscriptions = 0;
+  const trackSubscription = (kind) => {
+    activeSubscriptions += 1;
+    if (kind === "face") faceSubscriptions += 1;
+    else controllerSubscriptions += 1;
+    let active = true;
+    return () => {
+      if (!active) return;
+      active = false;
+      activeSubscriptions -= 1;
+      if (kind === "face") faceSubscriptions -= 1;
+      else controllerSubscriptions -= 1;
+    };
+  };
+  const controller = (state) => ({
+    getSnapshot: () => state,
+    subscribe: () => trackSubscription("controller"),
+    set: async (field, value) => { writes.push([field, value]); return true; },
+  });
+  const fakeForms = {
+    get: (key) => controller(key === "skill-airlock" ? ready : { value: undefined, writable: false, status: "unavailable" }),
+    describe: () => ({
+      getSnapshot: () => ({ status: "ready", view: { namespaces: [{ ns: "skill-airlock" }] } }),
+      subscribe: () => trackSubscription("face"),
+    }),
+  };
+  // Even when configForms is already present, the live scope must bind through
+  // its single inject() subscription, never a second time at construction.
+  let forms = fakeForms;
+  let deliver = null;
+  let requested = null;
+  let disposeForms = null;
+  const ctx = {
+    get: (key) => (key === "configForms" ? forms : undefined),
+    inject(services, callback) {
+      requested = [...services];
+      deliver = () => {
+        let cleanup = null;
+        callback({
+          configForms: forms,
+          get: (key) => (key === "configForms" ? forms : undefined),
+          effect(factory) { cleanup = factory(); return cleanup; },
+        });
+        disposeForms = () => { if (typeof cleanup === "function") cleanup(); };
+        return cleanup;
+      };
+    },
+  };
+  const live = T.createLiveScope(ctx);
+  assert.deepEqual(requested, ["configForms"]);
+  let notified = 0;
+  const off = live.subscribe(() => { notified += 1; });
+  assert.equal(live.getSnapshot().status, "unavailable");
+
+  // DSH's settings UI finishes loading after our immediately-loaded plugin.
+  deliver();
+  assert.equal(live.getSnapshot().status, "ready");
+  assert.equal(live.getSnapshot().value.minStars, 26);
+  assert.ok(notified >= 1, "binding a late configForms service must notify React subscribers");
+  assert.equal(faceSubscriptions, 1, "the describe mirror must be subscribed exactly once");
+  assert.equal(controllerSubscriptions, 8, "each candidate namespace must be subscribed exactly once");
+  await live.set("minStars", 31);
+  assert.deepEqual(writes, [["minStars", 31]]);
+  off();
+  assert.equal(live.getSnapshot().status, "ready", "unsubscribing a UI listener must not unbind the service");
+  assert.ok(activeSubscriptions > 0);
+
+  // The provider unloading disposes every underlying controller/mirror subscription.
+  disposeForms();
+  assert.equal(live.getSnapshot().status, "unavailable");
+  assert.equal(activeSubscriptions, 0, "provider cleanup must release all underlying subscriptions");
+
+  // Re-providing the service rebinds cleanly, and plugin cleanup releases it too.
+  deliver();
+  assert.equal(live.getSnapshot().status, "ready");
+  assert.equal(activeSubscriptions, 9);
+  live.dispose();
+  assert.equal(live.getSnapshot().status, "unavailable");
+  assert.equal(activeSubscriptions, 0);
+  assert.equal(await live.set("minStars", 50), false);
+  disposeForms();
+  assert.equal(activeSubscriptions, 0);
+  off();
+});
+
+test("createLiveScope binds immediately on a legacy host without inject and still releases subscriptions on dispose", () => {
+  let subscriptions = 0;
+  const state = { value: { minStars: 22 }, writable: true, status: "ready" };
+  const fakeForms = {
+    get: (key) => ({
+      getSnapshot: () => (key === "skill-airlock" ? state : { value: undefined, writable: false, status: "unavailable" }),
+      subscribe: () => { subscriptions += 1; return () => { subscriptions -= 1; }; },
+      set: async () => true,
+    }),
+    describe: () => ({
+      getSnapshot: () => ({ status: "ready", view: { namespaces: [{ ns: "skill-airlock" }] } }),
+      subscribe: () => { subscriptions += 1; return () => { subscriptions -= 1; }; },
+    }),
+  };
+  const live = T.createLiveScope({ get: (key) => (key === "configForms" ? fakeForms : undefined) });
+  assert.equal(live.getSnapshot().status, "ready");
+  live.subscribe(() => {});
+  assert.equal(live.getSnapshot().value.minStars, 22);
+  assert.equal(subscriptions, 9);
+  live.dispose();
+  assert.equal(subscriptions, 0);
+  assert.equal(live.getSnapshot().status, "unavailable");
+});
+
 test("snapshotFieldMatches never treats an unconfirmed write as written", () => {
   assert.equal(T.snapshotFieldMatches(undefined, "f", false), false);
   assert.equal(T.snapshotFieldMatches(null, "f", false), false);

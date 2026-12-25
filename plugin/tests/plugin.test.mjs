@@ -136,6 +136,56 @@ test("apply registers runtime skill, native tool, and routing guidance", () => {
   assert.notEqual(TURN_SKILLS_CHANNEL, "/api");
 });
 
+test("RPC registration waits for both connection and webServer and carries webServer on the caller context", () => {
+  const ctx = makeFakeCtx();
+  const calls = [];
+  const originalInject = ctx.inject;
+  const fakeWebServer = { name: "web-server" };
+  let carried = null;
+  let releaseWebServer = null;
+  ctx.inject = (services, callback) => {
+    calls.push([...services]);
+    if (!services.includes("webServer")) return originalInject(services, callback);
+    releaseWebServer = () => {
+      const webContext = {
+        ...ctx,
+        webServer: fakeWebServer,
+        get(key) {
+          if (key === "webServer") return fakeWebServer;
+          if (key === "connection") return ctx.connection;
+          return undefined;
+        },
+        effect(factory, label) {
+          return ctx.effect(factory, label);
+        },
+        extend(props) {
+          carried = props;
+          return {
+            ...webContext,
+            connection: {
+              rpc: {
+                handle(channel, handler) {
+                  assert.equal(props.webServer, fakeWebServer);
+                  return ctx.connection.rpc.handle(channel, handler);
+                },
+              },
+            },
+          };
+        },
+      };
+      callback(webContext);
+    };
+  };
+  apply(ctx, {});
+  assert.ok(calls.some((services) => services.includes("connection") && services.includes("webServer")), "RPC must wait for connection and webServer together");
+  assert.equal(typeof releaseWebServer, "function");
+  assert.equal(ctx.rpcHandlers.has(TURN_SKILLS_CHANNEL), false, "the RPC channel must not be registered before webServer is ready");
+  releaseWebServer();
+  assert.deepEqual(carried, { webServer: fakeWebServer });
+  assert.equal(typeof ctx.rpcHandlers.get(TURN_SKILLS_CHANNEL), "function");
+  assert.ok(ctx.effects.some((entry) => entry.label === "skill-airlock turn-skills rpc"));
+});
+
 test("frontmatter parsing produces clean runtime skill content", () => {
   const raw = readFileSync(join(ROOT, "skill", "SKILL.md"), "utf8");
   assert.match(stripFrontmatter(raw).trimStart(), /^# Skill Airlock/);
@@ -1573,7 +1623,7 @@ test("an environment override never leaks across tests: new variable wins inside
   assert.equal(tool.name, "skill_airlock");
   const result = await tool.execute({ command: "list" }, { signal: new AbortController().signal });
   assert.equal(result.ok, true);
-  assert.match(result.plugin_version, /^1\.8\.0$/);
+  assert.equal(result.plugin_version, PLUGIN_VERSION);
   assert.deepEqual(result.result, []);
 }));
 
