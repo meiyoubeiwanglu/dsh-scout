@@ -33,11 +33,12 @@ Skill Scout 是 DeepSeek Harness（DSH）的插件 + 随包技能。它先判断
 
 <table>
 <tr>
-<td align="center"><img src="docs/screenshots/settings-light.png" width="430" alt="设置页（浅色）"><br><sub>设置 · 浅色</sub></td>
-<td align="center"><img src="docs/screenshots/settings-dark.png" width="430" alt="设置页（深色）"><br><sub>设置 · 深色</sub></td>
+<td align="center" valign="top"><img src="docs/screenshots/settings-light.png" width="430" alt="设置页（浅色）"><br><sub>设置 · 浅色</sub></td>
+<td align="center" valign="top"><img src="docs/screenshots/settings-dark.png" width="430" alt="设置页（深色）"><br><sub>设置 · 深色</sub></td>
 </tr>
 <tr>
-<td align="center" colspan="2"><img src="docs/screenshots/settings-mobile-dark.png" width="240" alt="设置页（移动端）"><br><sub>窄屏</sub></td>
+<td align="center" valign="top"><img src="docs/screenshots/history-dark.png" width="430" alt="调用历史（文件夹逐级浏览）"><br><sub>调用历史 · 工作区 → 会话 → 技能记录</sub></td>
+<td align="center" valign="top"><img src="docs/screenshots/settings-mobile-dark.png" width="170" alt="设置页（窄屏）"><br><sub>窄屏</sub></td>
 </tr>
 </table>
 
