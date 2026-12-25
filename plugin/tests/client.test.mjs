@@ -114,6 +114,81 @@ test("__test exposes the pure helpers used by the client", () => {
   }
 });
 
+test("resolveScope binds the served namespace and follows the host mirror instead of the first get() result", async () => {
+  // Host-faithful ConfigForms: get() always returns a controller; unserved
+  // namespaces answer {status:'unavailable', value:undefined}.
+  const makeHost = (initialServed) => {
+    const served = new Set(initialServed);
+    const controllers = new Map();
+    const writes = [];
+    const listeners = new Set();
+    const notify = () => { for (const listener of Array.from(listeners)) listener(); };
+    const controllerFor = (key) => {
+      if (controllers.has(key)) return controllers.get(key);
+      const subs = new Set();
+      const state = key === "skill-scout"
+        ? { value: { minDomains: undefined, minStars: 44, exploratoryMode: true, longStayEnabled: true }, writable: true, status: "ready" }
+        : { value: { minStars: 20 }, writable: true, status: "ready" };
+      const c = {
+        subs,
+        getSnapshot: () => (served.has(key) ? state : { value: undefined, writable: false, status: "unavailable" }),
+        subscribe(fn) { subs.add(fn); return () => subs.delete(fn); },
+        async set(field, value) { writes.push([key, field, value]); return true; },
+      };
+      controllers.set(key, c);
+      return c;
+    };
+    const forms = {
+      get: controllerFor,
+      describe: () => ({
+        getSnapshot: () => ({ status: "ready", view: { namespaces: Array.from(served, (ns) => ({ ns })) } }),
+        subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+      }),
+    };
+    const change = (next) => { served.clear(); for (const ns of next) served.add(ns); notify(); };
+    return { forms, writes, change, controllerFor };
+  };
+
+  // 1) Only the pre-1.8 namespace is served: its saved values win and writes go there.
+  const legacyHost = makeHost(["skill-scout"]);
+  const legacyScope = T.resolveScope({ get: (k) => (k === "configForms" ? legacyHost.forms : undefined) });
+  assert.equal(legacyScope.getSnapshot().status, "ready");
+  assert.equal(legacyScope.getSnapshot().value.minStars, 44);
+  await legacyScope.set("minStars", 50);
+  assert.deepEqual(legacyHost.writes, [["skill-scout", "minStars", 50]]);
+
+  // 2) New namespace served: it wins over the legacy one.
+  const bothHost = makeHost(["skill-scout", "skill-airlock"]);
+  const bothScope = T.resolveScope({ get: (k) => (k === "configForms" ? bothHost.forms : undefined) });
+  assert.equal(bothScope.getSnapshot().value.minStars, 20);
+  await bothScope.set("minDomains", 1).catch(() => {});
+  assert.equal(bothHost.writes[0][0], "skill-airlock");
+
+  // 3) Nothing served yet, then the mirror delivers the new namespace: subscribers are notified.
+  const lateHost = makeHost([]);
+  const lateScope = T.resolveScope({ get: (k) => (k === "configForms" ? lateHost.forms : undefined) });
+  let notified = 0;
+  const off = lateScope.subscribe(() => { notified += 1; });
+  assert.equal(lateScope.getSnapshot().status, "unavailable");
+  lateHost.change(["skill-airlock"]);
+  assert.equal(notified, 1);
+  assert.equal(lateScope.getSnapshot().status, "ready");
+  off();
+  lateHost.change(["skill-scout"]);
+  assert.equal(notified, 1);
+  assert.equal(lateScope.getSnapshot().value.minStars, 44);
+
+  // 4) Hosts without describe(): a controller that is still loading is not mistaken for a ready legacy one.
+  const bare = {
+    get: () => ({ getSnapshot: () => ({ status: "loading", value: undefined, writable: false }), subscribe: () => () => {}, set: async () => true }),
+  };
+  const bareScope = T.resolveScope({ get: (k) => (k === "configForms" ? bare : undefined) });
+  assert.equal(bareScope.getSnapshot().status, "loading");
+  const none = T.resolveScope({});
+  assert.equal(none.getSnapshot().status, "unavailable");
+  assert.equal(await none.set("minStars", 30), false);
+});
+
 test("snapshotFieldMatches never treats an unconfirmed write as written", () => {
   assert.equal(T.snapshotFieldMatches(undefined, "f", false), false);
   assert.equal(T.snapshotFieldMatches(null, "f", false), false);
@@ -190,7 +265,7 @@ test("safeExternalUrl only accepts http and https", () => {
 });
 
 test("shortenPath keeps only the last two path levels", () => {
-  assert.equal(T.shortenPath("D:\\dsh-work\\05-技能插件\\SkillScout"), "…\\05-技能插件\\SkillScout");
+  assert.equal(T.shortenPath("D:\\dsh-work\\05-技能插件\\SkillAirlock"), "…\\05-技能插件\\SkillAirlock");
   assert.equal(T.shortenPath("/home/user/projects/app"), "…/projects/app");
   assert.equal(T.shortenPath("C:\\app"), "C:\\app");
   assert.equal(T.shortenPath("/a/b/c/d", 1), "…/d");

@@ -1,12 +1,27 @@
 window.__ModuleLoader__.load({
-  id: "dsh-skill-scout",
+  id: "dsh-skill-airlock",
   factory(require) {
     const React = require("react");
     const h = React.createElement;
 
-    const PLUGIN_VERSION = "1.7.5";
-    const SECTION_ID = "skill-scout";
-    const TURN_SKILLS_CHANNEL = "/dsh-skill-scout-turn-skills";
+    const PLUGIN_VERSION = "1.8.0";
+    const SECTION_ID = "skill-airlock";
+    // Releases up to 1.7.5 registered the settings section under "skill-scout".
+    // The host settings namespace follows the id of the running profile entry,
+    // so an upgraded package that still runs under the old entry id is served
+    // there; both ids are probed, the new one first.
+    const LEGACY_SECTION_IDS = Object.freeze(["skill-scout"]);
+    const SCOPE_KEYS = Object.freeze([
+      SECTION_ID,
+      ...LEGACY_SECTION_IDS,
+      `include:${SECTION_ID}`,
+      `include:${LEGACY_SECTION_IDS[0]}`,
+      "dsh-skill-airlock",
+      "dsh-skill-scout",
+      `${SECTION_ID}#${SECTION_ID}`,
+      `${LEGACY_SECTION_IDS[0]}#${LEGACY_SECTION_IDS[0]}`,
+    ]);
+    const TURN_SKILLS_CHANNEL = "/dsh-skill-airlock-turn-skills";
     const RECOMMENDED = Object.freeze({ minDownloads: 1000, minStars: 20 });
     const LIMITS = Object.freeze({
       minDownloads: { min: 100, max: 10_000_000 },
@@ -22,12 +37,12 @@ window.__ModuleLoader__.load({
 
     const COPY = {
       zh: {
-        sectionTitle: "技能侦察",
-        eyebrow: "SKILL SCOUT / 推荐准入控制",
+        sectionTitle: "技能气闸",
+        eyebrow: "SKILL AIRLOCK / 推荐准入控制",
         title: "推荐准入条件",
         subtitle: "决定市场候选何时有资格进入隔离审计。这里只调整推荐门槛；隔离、静态审计、逐文件复核仍会照常执行。",
         scopeTitle: "技能生效范围",
-        scopeHelp: "按收益决定是否开始检索：加入合适技能能让任务结果更好，就启用技能侦察并检索；不会带来实际帮助就不添加技能。默认标准判定较保守，只覆盖典型高价值任务与明确的交付物请求；开启下方探索模式后，会较大幅度放宽“是否值得检索”的判定，把更多存在改进机会的任务纳入检索，但仍跳过问候、简单计算、基础定义、纯查询等零收益场景。探索模式不会降低候选的推荐准入门槛、隔离审计、逐文件复核或激活门槛。",
+        scopeHelp: "按收益决定是否开始检索：加入合适技能能让任务结果更好，就启用技能气闸并检索；不会带来实际帮助就不添加技能。默认标准判定较保守，只覆盖典型高价值任务与明确的交付物请求；开启下方探索模式后，会较大幅度放宽“是否值得检索”的判定，把更多存在改进机会的任务纳入检索，但仍跳过问候、简单计算、基础定义、纯查询等零收益场景。探索模式不会降低候选的推荐准入门槛、隔离审计、逐文件复核或激活门槛。",
         exploratoryLabel: "探索模式",
         exploratoryHint: "放宽触发判定：即使不是典型技能任务，只要存在借助技能改善结果的可能，也会先检查已装技能并检索候选；搜索信号只表示“值得看看”，没有明显增益就不添加技能。仅放宽检索触发，不降低推荐门槛、隔离审计与逐文件复核要求。",
         exploratoryOn: "已开启",
@@ -94,14 +109,14 @@ window.__ModuleLoader__.load({
         tailView: "查看简介",
         tailToggleResident: "设为长驻留",
         tailToggleSingle: "恢复单次临时",
-        tailToggleDisabledOff: "需先在技能侦察设置开启长驻留模式",
+        tailToggleDisabledOff: "需先在技能气闸设置开启长驻留模式",
         tailToggleDisabledCleaned: "技能已清理，无法切换",
         tailMenuAria: "临时技能操作",
         tailWorking: "处理中…",
         tailError: "操作未生效，请重试",
         tailHint: "悬停可查看简介或切换长驻留",
-        detailBack: "返回技能侦察",
-        detailEyebrow: "SKILL SCOUT / 临时技能简介",
+        detailBack: "返回技能气闸",
+        detailEyebrow: "SKILL AIRLOCK / 临时技能简介",
         detailTitle: "临时技能简介",
         detailSubtitle: "查看隔离区里临时使用的技能。它不会安装或注册到技能目录。",
         detailDescription: "技能简介",
@@ -122,14 +137,14 @@ window.__ModuleLoader__.load({
         detailToggleToResident: "设为长驻留",
         detailToggleToSingle: "恢复单次临时",
         detailToggleBusy: "切换中…",
-        detailToggleOffHint: "长驻留模式当前关闭；返回技能侦察的设置中开启后才能设为长驻留。",
+        detailToggleOffHint: "长驻留模式当前关闭；返回技能气闸的设置中开启后才能设为长驻留。",
         detailToggleCleanedHint: "该临时技能已清理，不能再切换模式。",
         detailMissing: "找不到这条临时技能记录。",
         detailLoading: "正在读取技能简介…",
         detailReadOnly: "当前无法读取技能简介。",
         detailGone: "该临时技能记录已不存在（可能已清理，或所属会话已删除）。",
         detailExternalNote: "原技能页面在新窗口打开，内容属于外部来源。",
-        workspaceTitle: "技能侦察",
+        workspaceTitle: "技能气闸",
         workspaceSubtitle: "查看临时技能简介与推荐准入设置。",
         workspaceBack: "返回对话",
         workspaceRefresh: "刷新",
@@ -163,14 +178,14 @@ window.__ModuleLoader__.load({
         historySearchContext: "搜索结果 · 全部工作区",
       },
       en: {
-        sectionTitle: "Skill Scout",
-        eyebrow: "SKILL SCOUT / ROUTING CONTROL",
+        sectionTitle: "Skill Airlock",
+        eyebrow: "SKILL AIRLOCK / ROUTING CONTROL",
         title: "Recommendation floors",
         subtitle: "Decide when a marketplace candidate is eligible for quarantined review. These thresholds do not skip isolation, static audit, or file-by-file code review.",
         scopeTitle: "Skill trigger scope",
-        scopeHelp: "Decide by expected benefit whether to start searching: if adding an appropriate skill could make the task result better, activate Skill Scout and search; if it would add no real value, do not add a skill. Standard judgment stays conservative and covers typical high-value tasks and explicit deliverable requests. Turning on Exploration mode below significantly relaxes the 'worth searching' threshold so more tasks with a plausible improvement opportunity are checked, while greetings, simple arithmetic, basic definitions, and pure lookups still gain nothing and are skipped. Exploration mode never lowers recommendation floors, isolation, static audit, file-by-file review, or activation gates.",
+        scopeHelp: "Decide by expected benefit whether to start searching: if adding an appropriate skill could make the task result better, activate Skill Airlock and search; if it would add no real value, do not add a skill. Standard judgment stays conservative and covers typical high-value tasks and explicit deliverable requests. Turning on Exploration mode below significantly relaxes the 'worth searching' threshold so more tasks with a plausible improvement opportunity are checked, while greetings, simple arithmetic, basic definitions, and pure lookups still gain nothing and are skipped. Exploration mode never lowers recommendation floors, isolation, static audit, file-by-file review, or activation gates.",
         exploratoryLabel: "Exploration mode",
-        exploratoryHint: "Relaxes the trigger: even outside typical skill categories, if a skill could plausibly improve the result, first check installed skills and search candidates. A scout signal only means 'worth checking'; if nothing clearly helps, do not add a skill. Only the search trigger is relaxed—recommendation floors, isolation, audit, and file-by-file review are unchanged.",
+        exploratoryHint: "Relaxes the trigger: even outside typical skill categories, if a skill could plausibly improve the result, first check installed skills and search candidates. A search signal only means 'worth checking'; if nothing clearly helps, do not add a skill. Only the search trigger is relaxed—recommendation floors, isolation, audit, and file-by-file review are unchanged.",
         exploratoryOn: "On",
         exploratoryOff: "Off",
         versionLabel: "Plugin version",
@@ -235,14 +250,14 @@ window.__ModuleLoader__.load({
         tailView: "View details",
         tailToggleResident: "Switch to long-stay",
         tailToggleSingle: "Switch to single-use",
-        tailToggleDisabledOff: "Enable long-stay mode in Skill Scout settings first",
+        tailToggleDisabledOff: "Enable long-stay mode in Skill Airlock settings first",
         tailToggleDisabledCleaned: "Skill is cleaned; mode cannot be changed",
         tailMenuAria: "Temporary skill actions",
         tailWorking: "Working…",
         tailError: "Change did not take effect; try again",
         tailHint: "Hover for details or to toggle long-stay",
-        detailBack: "Back to Skill Scout",
-        detailEyebrow: "SKILL SCOUT / TEMPORARY SKILL DETAILS",
+        detailBack: "Back to Skill Airlock",
+        detailEyebrow: "SKILL AIRLOCK / TEMPORARY SKILL DETAILS",
         detailTitle: "Temporary skill details",
         detailSubtitle: "Inspect the marketplace skill used temporarily from quarantine. It is never installed or registered in your skill catalog.",
         detailDescription: "Description",
@@ -263,14 +278,14 @@ window.__ModuleLoader__.load({
         detailToggleToResident: "Switch to long-stay",
         detailToggleToSingle: "Switch to single-use",
         detailToggleBusy: "Switching…",
-        detailToggleOffHint: "Long-stay mode is off. Turn it on in Skill Scout settings before switching.",
+        detailToggleOffHint: "Long-stay mode is off. Turn it on in Skill Airlock settings before switching.",
         detailToggleCleanedHint: "This temporary skill is already cleaned; its mode cannot be changed.",
         detailMissing: "This temporary skill record could not be found.",
         detailLoading: "Reading skill details…",
         detailReadOnly: "Skill details are currently unavailable.",
         detailGone: "This temporary skill record no longer exists (it may have been cleaned up, or its session was deleted).",
         detailExternalNote: "The original skill page opens in a new window and is external content.",
-        workspaceTitle: "Skill Scout",
+        workspaceTitle: "Skill Airlock",
         workspaceSubtitle: "Inspect temporary skill details and recommendation settings.",
         workspaceBack: "Back to conversation",
         workspaceRefresh: "Refresh",
@@ -761,7 +776,7 @@ window.__ModuleLoader__.load({
       }
     `;
 
-    const WORKSPACE_PANEL_ID = "skill-scout";
+    const WORKSPACE_PANEL_ID = "skill-airlock";
     const DEFAULT_LIFECYCLE = Object.freeze({
       longStayEnabled: false,
       tempTtlMinutes: 5,
@@ -1227,7 +1242,7 @@ window.__ModuleLoader__.load({
       const menuId = "dsc-tt-menu-" + idSuffix;
       const menuHintId = "dsc-tt-menu-hint-" + idSuffix;
       const revision = React.useSyncExternalStore(subscribeTailEvents, getTailRevision, getTailRevision);
-      useSharedStyle("dsc-skill-scout-turn-tail", TURN_TAIL_CSS);
+      useSharedStyle("dsc-skill-airlock-turn-tail", TURN_TAIL_CSS);
 
       const clearClose = React.useCallback(() => {
         if (closeTimer.current !== undefined) {
@@ -1408,7 +1423,7 @@ window.__ModuleLoader__.load({
         const disabledHint = busy ? "" : (!active ? dictionary.tailToggleDisabledCleaned : (!resident && !settings.longStayEnabled ? dictionary.tailToggleDisabledOff : ""));
         const menuContent = h("div", {
           className: "dsc-tt-menu-wrap",
-          "data-plugin": "skill-scout",
+          "data-plugin": "skill-airlock",
           "data-skill-menu": "true",
           style: { left: menu.left + "px", top: menu.top + "px" },
           onMouseEnter: clearClose,
@@ -1425,7 +1440,7 @@ window.__ModuleLoader__.load({
             role: "menu",
             id: menuId,
             ref: menuRef,
-            "data-plugin": "skill-scout",
+            "data-plugin": "skill-airlock",
             "aria-label": dictionary.tailMenuAria,
             "aria-describedby": disabledHint ? menuHintId : undefined,
           },
@@ -1450,7 +1465,7 @@ window.__ModuleLoader__.load({
           : menuContent;
       }
 
-      return h("div", { className: "dsc-tt-root", role: "group", "aria-label": dictionary.tailAria, "data-plugin": "skill-scout" },
+      return h("div", { className: "dsc-tt-root", role: "group", "aria-label": dictionary.tailAria, "data-plugin": "skill-airlock" },
         h("span", { className: "dsc-tt-mark", "aria-hidden": "true" }, mark(14)),
         h("span", { className: "dsc-tt-label" }, dictionary.tailLabel),
         h("span", { className: "dsc-tt-items" },
@@ -1515,8 +1530,8 @@ window.__ModuleLoader__.load({
       const infoRef = React.useRef(null);
       infoRef.current = info;
       const revision = React.useSyncExternalStore(subscribeTailEvents, getTailRevision, getTailRevision);
-      useSharedStyle("dsc-skill-scout-main", CSS);
-      useSharedStyle("dsc-skill-scout-detail", DETAIL_CSS);
+      useSharedStyle("dsc-skill-airlock-main", CSS);
+      useSharedStyle("dsc-skill-airlock-detail", DETAIL_CSS);
 
       React.useEffect(() => {
         let cancelled = false;
@@ -1581,7 +1596,7 @@ window.__ModuleLoader__.load({
       };
 
       if (loading || (info && !infoMatches)) {
-        return h("div", { className: "dsc-detail", "data-plugin": "skill-scout-detail" },
+        return h("div", { className: "dsc-detail", "data-plugin": "skill-airlock-detail" },
           h("section", { className: "dsc-detail-card", role: "status", "aria-live": "polite", "aria-busy": "true" },
             h("p", { className: "dsc-detail-eyebrow" }, dictionary.detailEyebrow),
             h("p", { className: "dsc-detail-note" }, dictionary.detailLoading),
@@ -1590,7 +1605,7 @@ window.__ModuleLoader__.load({
         );
       }
       if (!info || !infoMatches) {
-        return h("div", { className: "dsc-detail", "data-plugin": "skill-scout-detail" },
+        return h("div", { className: "dsc-detail", "data-plugin": "skill-airlock-detail" },
           h("section", { className: "dsc-detail-card" },
             h("p", { className: "dsc-detail-eyebrow" }, dictionary.detailEyebrow),
             h("h2", { className: "dsc-detail-title" }, dictionary.detailTitle),
@@ -1613,7 +1628,7 @@ window.__ModuleLoader__.load({
       const hint = active ? (needsEnabled ? dictionary.detailToggleOffHint : "") : dictionary.detailToggleCleanedHint;
       const sourceUrl = safeExternalUrl(info.source_url);
 
-      return h("div", { className: "dsc-detail", "data-plugin": "skill-scout-detail", "data-candidate-id": info.candidate_id },
+      return h("div", { className: "dsc-detail", "data-plugin": "skill-airlock-detail", "data-candidate-id": info.candidate_id },
         h("section", { className: "dsc-detail-card" },
           h("div", { className: "dsc-detail-head" },
             h("div", { style: { minWidth: "0" } },
@@ -1665,12 +1680,12 @@ window.__ModuleLoader__.load({
       const dictionary = COPY[lang] || COPY.en;
       const detail = React.useSyncExternalStore(subscribeDetail, getDetail, getDetail);
       const idSuffix = useInstanceSuffix();
-      useSharedStyle("dsc-skill-scout-main", CSS);
-      useSharedStyle("dsc-skill-scout-detail", DETAIL_CSS);
+      useSharedStyle("dsc-skill-airlock-main", CSS);
+      useSharedStyle("dsc-skill-airlock-detail", DETAIL_CSS);
       const closeWorkspace = () => {
         try { props.onBack?.(); } catch {}
       };
-      return h("div", { className: "dsc-workspace", "data-plugin": "skill-scout-workspace" },
+      return h("div", { className: "dsc-workspace", "data-plugin": "skill-airlock-workspace" },
         h("div", { className: "dsc-workspace-inner" },
           h("div", { className: "dsc-workspace-bar" },
             h("div", { className: "dsc-workspace-heading" },
@@ -1704,7 +1719,7 @@ window.__ModuleLoader__.load({
 
     function SkillWorkspaceIcon(props) {
       const size = typeof props?.size === "number" && props.size > 0 ? props.size : 16;
-      return h("span", { "data-dsh-plugin": "dsh-skill-scout", style: { display: "inline-flex" } }, mark(size));
+      return h("span", { "data-dsh-plugin": "dsh-skill-airlock", style: { display: "inline-flex" } }, mark(size));
     }
 
     function isChineseLocale(value) {
@@ -1765,18 +1780,99 @@ window.__ModuleLoader__.load({
       };
     }
 
+    function servedNamespaces(forms) {
+      try {
+        const face = typeof forms.describe === "function" ? forms.describe() : undefined;
+        const snapshot = face && typeof face.getSnapshot === "function" ? face.getSnapshot() : undefined;
+        const rows = snapshot && snapshot.view && Array.isArray(snapshot.view.namespaces) ? snapshot.view.namespaces : undefined;
+        if (!rows) return undefined;
+        return new Set(rows.map((row) => row && row.ns).filter((ns) => typeof ns === "string"));
+      } catch {
+        return undefined;
+      }
+    }
+
+    /**
+     * The installed DSH ConfigForms.get(entryId) returns a controller for every
+     * key, even for namespaces no Host entry serves (its snapshot is then
+     * `{ status: "unavailable", value: undefined }`). Picking the first key that
+     * merely has getSnapshot() would therefore always bind the new id and make
+     * a legacy entry's settings unreachable. This facade binds to whichever
+     * candidate namespace the host actually serves, follows the mirror when it
+     * loads later, and falls back to the new id so an unavailable state is
+     * still reported to the page instead of silently showing stale values.
+     */
     function resolveScope(ctx) {
       let forms;
       try { forms = typeof ctx.get === "function" ? ctx.get("configForms") : undefined; } catch {}
-      if (forms && typeof forms.get === "function") {
-        for (const key of [SECTION_ID, `include:${SECTION_ID}`, "dsh-skill-scout", `${SECTION_ID}#${SECTION_ID}`]) {
-          try {
-            const scope = forms.get(key);
-            if (scope && typeof scope.getSnapshot === "function") return scope;
-          } catch {}
+      if (!forms || typeof forms.get !== "function") return makeDegradedScope();
+      const controllers = new Map();
+      const controllerFor = (key) => {
+        if (controllers.has(key)) return controllers.get(key);
+        let controller = null;
+        try { controller = forms.get(key) ?? null; } catch { controller = null; }
+        controllers.set(key, controller);
+        return controller;
+      };
+      const pickKey = () => {
+        const served = servedNamespaces(forms);
+        if (served !== undefined) {
+          for (const key of SCOPE_KEYS) if (served.has(key)) return key;
+          return SECTION_ID;
         }
-      }
-      return makeDegradedScope();
+        // Hosts without describe(): trust a controller only once it carries a
+        // ready/viewed snapshot; otherwise stay on the new id (loading/unavailable).
+        for (const key of SCOPE_KEYS) {
+          const controller = controllerFor(key);
+          if (!controller || typeof controller.getSnapshot !== "function") continue;
+          let snapshot;
+          try { snapshot = controller.getSnapshot(); } catch { continue; }
+          if (snapshot && (snapshot.status === "ready" || snapshot.value !== undefined)) return key;
+        }
+        return SECTION_ID;
+      };
+      const listeners = new Set();
+      let wired = false;
+      const notify = () => {
+        for (const listener of Array.from(listeners)) {
+          try { listener(); } catch {}
+        }
+      };
+      const wire = () => {
+        if (wired) return;
+        wired = true;
+        for (const key of SCOPE_KEYS) {
+          const controller = controllerFor(key);
+          if (controller && typeof controller.subscribe === "function") {
+            try { controller.subscribe(notify); } catch {}
+          }
+        }
+        try {
+          const face = typeof forms.describe === "function" ? forms.describe() : undefined;
+          if (face && typeof face.subscribe === "function") face.subscribe(notify);
+        } catch {}
+      };
+      const active = () => {
+        const controller = controllerFor(pickKey());
+        return controller && typeof controller.getSnapshot === "function" ? controller : null;
+      };
+      return {
+        getSnapshot() {
+          const controller = active();
+          if (!controller) return FALLBACK_SNAPSHOT;
+          try { return controller.getSnapshot() ?? FALLBACK_SNAPSHOT; } catch { return FALLBACK_SNAPSHOT; }
+        },
+        subscribe(listener) {
+          wire();
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+        set(field, value) {
+          const controller = active();
+          if (!controller || typeof controller.set !== "function") return Promise.resolve(false);
+          try { return Promise.resolve(controller.set(field, value)); } catch (error) { return Promise.reject(error); }
+        },
+      };
     }
 
     function useScope(scope) {
@@ -2376,7 +2472,7 @@ window.__ModuleLoader__.load({
         content = h("div", { className: "dsc-history-list" }, activeSession.items.map((item, index) => renderRow(item, index, false)));
       }
 
-      return h("section", { className: "dsc-panel dsc-history", key: "history", "data-plugin": "skill-scout-history" },
+      return h("section", { className: "dsc-panel dsc-history", key: "history", "data-plugin": "skill-airlock-history" },
         h("div", { className: "dsc-panel-head" },
           h("div", { className: "dsc-panel-heading" },
             h(HelpTitle, { title: dictionary.historyTitle, help: dictionary.historyHelp, tipId: "dsc-help-history-" + idSuffix }),
@@ -2435,7 +2531,7 @@ window.__ModuleLoader__.load({
       const saveGenRef = React.useRef(0);
       const idSuffix = useInstanceSuffix();
       const domId = (name) => name + "-" + idSuffix;
-      useSharedStyle("dsc-skill-scout-main", CSS);
+      useSharedStyle("dsc-skill-airlock-main", CSS);
 
       React.useEffect(() => {
         if (dirty || saving || loading) return;
@@ -2847,6 +2943,7 @@ window.__ModuleLoader__.load({
         bumpTailRevision,
         subscribeTailEvents,
         getTailRevision,
+        resolveScope,
         trackPendingSetter,
         prunePendingSetters,
         historyView,
@@ -2884,16 +2981,16 @@ window.__ModuleLoader__.load({
           order: 250,
           label: title,
           inject: () => ({ scope, locale, connection }),
-        }, SettingsSection), "dsh-skill-scout: settings section"));
+        }, SettingsSection), "dsh-skill-airlock: settings section"));
         track(ctx.slots.inject("settings.section.icon", () => ctx.slots.register({
           name: "settings.section.icon",
           id: SECTION_ID,
           order: 250,
           inject: () => ({}),
-        }, SettingsIcon), "dsh-skill-scout: settings section icon"));
+        }, SettingsIcon), "dsh-skill-airlock: settings section icon"));
         track(ctx.slots.inject("conversation.chat.turnTail", () => ctx.slots.register({
           name: "conversation.chat.turnTail",
-          id: "skill-scout/temporary-skills",
+          id: "skill-airlock/temporary-skills",
           order: 110,
           label: () => (COPY[currentLanguage(locale)] || COPY.en).tailLabel,
           inject: (owner) => {
@@ -2904,7 +3001,7 @@ window.__ModuleLoader__.load({
               locale,
             };
           },
-        }, TemporarySkillsTail), "dsh-skill-scout: temporary skills turn tail"));
+        }, TemporarySkillsTail), "dsh-skill-airlock: temporary skills turn tail"));
         track(ctx.slots.inject("main", () => ctx.slots.register({
           name: "main",
           key: WORKSPACE_PANEL_ID,
@@ -2919,14 +3016,14 @@ window.__ModuleLoader__.load({
               } catch {}
             },
           }),
-        }, SkillWorkspace), "dsh-skill-scout: skill scout workspace"));
+        }, SkillWorkspace), "dsh-skill-airlock: skill airlock workspace"));
         track(ctx.slots.inject("sidebar.panellist", () => ctx.slots.register({
           name: "sidebar.panellist",
           id: WORKSPACE_PANEL_ID,
           order: 26,
           label: title,
           inject: () => ({}),
-        }, SkillWorkspaceIcon), "dsh-skill-scout: sidebar entry"));
+        }, SkillWorkspaceIcon), "dsh-skill-airlock: sidebar entry"));
         return () => {
           for (const dispose of disposers.splice(0)) {
             try { dispose(); } catch {}

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local-first skill scout for DeepSeek Harness.
+"""Local-first skill airlock for DeepSeek Harness.
 
 Discovers installed skills, searches public skill marketplaces, stages third-party
 skills outside every agent skill root, statically audits them, and requires an
@@ -34,9 +34,9 @@ from pathlib import Path
 from typing import Any, Iterable
 
 
-VERSION = "1.5.3"
+VERSION = "1.6.0"
 SCHEMA_VERSION = 1
-USER_AGENT = f"skill-scout/{VERSION} (local skill safety helper)"
+USER_AGENT = f"skill-airlock/{VERSION} (local skill safety helper)"
 DEFAULT_TIMEOUT = 25
 
 MAX_ARCHIVE_BYTES = 50 * 1024 * 1024
@@ -70,19 +70,19 @@ SEARCH_DEADLINE_SECONDS = 90.0
 SEARCH_SOURCE_TIMEOUT_SECONDS = 45.0
 
 
-class ScoutError(Exception):
-    """Expected, user-presentable scouting error."""
+class AirlockError(Exception):
+    """Expected, user-presentable airlock error."""
 
 
-class HttpError(ScoutError):
+class HttpError(AirlockError):
     pass
 
 
-class ArchiveRejected(ScoutError):
+class ArchiveRejected(AirlockError):
     pass
 
 
-class GateError(ScoutError):
+class GateError(AirlockError):
     pass
 
 
@@ -99,11 +99,38 @@ def iso_from_ms(value: Any) -> str | None:
         return None
 
 
+def _env_first(*names: str) -> str | None:
+    """Return the first non-empty environment value among `names` (new name first)."""
+    for name in names:
+        raw = os.environ.get(name)
+        if raw and raw.strip():
+            return raw.strip()
+    return None
+
+
 def state_home() -> Path:
-    raw = os.environ.get("SKILL_SCOUT_HOME")
+    raw = _env_first("SKILL_AIRLOCK_HOME", "SKILL_SCOUT_HOME")
     if raw:
         return Path(raw).expanduser().resolve()
-    return (Path.home() / ".dsh" / "skill-scout").resolve()
+    home = Path.home()
+    next_dir = home / ".dsh" / "skill-airlock"
+    legacy = home / ".dsh" / "skill-scout"
+    # Keep using a pre-1.8 data directory in place until the new one holds data.
+    # An empty new directory (for example one created by a caller that asked
+    # for state_home()) must not make existing quarantine or history invisible.
+    def _has_state(d: Path) -> bool:
+        try:
+            if (d / "turn-skills.json").exists():
+                return True
+            quarantine = d / "quarantine"
+            return quarantine.is_dir() and any(quarantine.iterdir())
+        except OSError:
+            return False
+
+    if legacy.exists():
+        if not next_dir.exists() or (not _has_state(next_dir) and _has_state(legacy)):
+            return legacy.resolve()
+    return next_dir.resolve()
 
 
 def quarantine_root() -> Path:
@@ -308,7 +335,7 @@ def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
 
 
 def installed_skill_roots() -> list[Path]:
-    override = os.environ.get("SKILL_SCOUT_SKILL_ROOTS")
+    override = _env_first("SKILL_AIRLOCK_SKILL_ROOTS", "SKILL_SCOUT_SKILL_ROOTS")
     if override:
         return [Path(p).expanduser().resolve() for p in override.split(os.pathsep) if p]
     home = Path.home()
@@ -385,8 +412,8 @@ def scan_installed(query: str = "") -> list[dict[str, Any]]:
 def configured_thresholds() -> dict[str, int]:
     """Configured floors from the plugin, falling back to recommended defaults."""
     out = dict(DEFAULT_THRESHOLDS)
-    env_downloads = as_int(os.environ.get("SKILL_SCOUT_MIN_DOWNLOADS"))
-    env_endorsements = as_int(os.environ.get("SKILL_SCOUT_MIN_ENDORSEMENTS"))
+    env_downloads = as_int(_env_first("SKILL_AIRLOCK_MIN_DOWNLOADS", "SKILL_SCOUT_MIN_DOWNLOADS"))
+    env_endorsements = as_int(_env_first("SKILL_AIRLOCK_MIN_ENDORSEMENTS", "SKILL_SCOUT_MIN_ENDORSEMENTS"))
     if env_downloads is not None and 100 <= env_downloads <= 10_000_000:
         out["min_downloads"] = env_downloads
     if env_endorsements is not None and 0 <= env_endorsements <= 1_000_000:
@@ -401,11 +428,11 @@ def normalize_thresholds(thresholds: dict[str, Any] | None = None) -> dict[str, 
         if k in out and v is not None:
             n = as_int(v)
             if n is None or n < 0:
-                raise ScoutError(f"invalid threshold {k}={v!r}")
+                raise AirlockError(f"invalid threshold {k}={v!r}")
             if k == "min_downloads" and n < 100:
-                raise ScoutError(f"threshold min_downloads={n} is below the absolute minimum 100")
+                raise AirlockError(f"threshold min_downloads={n} is below the absolute minimum 100")
             if n < base[k]:
-                raise ScoutError(
+                raise AirlockError(
                     f"threshold {k}={n} is below the configured floor {base[k]}; "
                     "tool calls may only raise it (change Settings for a lower user floor)"
                 )
@@ -753,7 +780,7 @@ def route_task(task: str, exploratory: bool = False) -> dict[str, Any]:
     The default (standard) mode is value-driven but conservative. Exploration mode
     relaxes *whether to search*: concrete tasks outside the usual categories, and
     how-to/partial matches that could plausibly benefit from a skill, are routed
-    to scouting with generic queries. It never lowers candidate/review gates and
+    to checking with generic queries. It never lowers candidate/review gates and
     still skips greetings, simple arithmetic, basic definitions, pure web lookups
     and quick recommendation lists that gain nothing from adding a skill.
     """
@@ -761,7 +788,7 @@ def route_task(task: str, exploratory: bool = False) -> dict[str, Any]:
     mode = "exploratory" if exploratory else "standard"
     raw = " ".join(str(task or "").split()).strip()
     if not raw:
-        raise ScoutError("route requires a non-empty task description")
+        raise AirlockError("route requires a non-empty task description")
     text = raw[:20000]
     truncated = len(raw) > 20000
     aliases: list[dict[str, str]] = []
@@ -842,7 +869,7 @@ def route_task(task: str, exploratory: bool = False) -> dict[str, Any]:
             simple_signals=signals, category_items=[],
         )
 
-    def scout(items: list[dict[str, Any]], *, confidence: str, reason: str, signals: list[str] | None = None,
+    def consider(items: list[dict[str, Any]], *, confidence: str, reason: str, signals: list[str] | None = None,
               queries: list[str] | None = None, keywords: list[str] | None = None, hint: str | None = None) -> dict[str, Any]:
         return make_result(
             needs_skill=True, decision="scout", confidence=confidence, reason=reason,
@@ -872,7 +899,7 @@ def route_task(task: str, exploratory: bool = False) -> dict[str, Any]:
         reason = f"任务涉及{labels}的制作或处理，合适技能可能提升交付质量；先检查已装技能，再按建议关键词检索市场。"
         if exploratory:
             reason = "探索模式：" + reason
-        return scout(matched, confidence="high", reason=reason)
+        return consider(matched, confidence="high", reason=reason)
 
     if _SIMPLE_LOOKUP_RE.search(canonical):
         return skip(
@@ -886,7 +913,7 @@ def route_task(task: str, exploratory: bool = False) -> dict[str, Any]:
             reason = f"任务涉及{labels}，合适技能可能提升处理结果；先检查已装技能，再按建议关键词检索市场。"
             if exploratory:
                 reason = "探索模式：" + reason
-            return scout(artifact_only, confidence="medium", reason=reason)
+            return consider(artifact_only, confidence="medium", reason=reason)
 
     if exploratory and len(raw) >= 8 and _EXPLORATORY_ACTION_RE.search(canonical):
         hint = next((item for item in _GENERAL_QUERY_HINTS if re.search(item["pattern"], canonical, re.I)), None)
@@ -896,7 +923,7 @@ def route_task(task: str, exploratory: bool = False) -> dict[str, Any]:
                 f"探索模式：任务可能属于“{hint['label']}”类，存在借助技能改善结果的可能；"
                 "先检查已装技能，再按建议关键词检索市场；如果没有明显增益就不要启用技能。"
             )
-            return scout(pseudo, confidence="medium", reason=reason, hint=hint["id"])
+            return consider(pseudo, confidence="medium", reason=reason, hint=hint["id"])
 
     if exploratory:
         return skip(
@@ -1147,13 +1174,13 @@ def search_markets(
         if not q2:
             continue
         if len(q2) > 120:
-            raise ScoutError("search query too long (max 120 characters); use generic capability keywords")
+            raise AirlockError("search query too long (max 120 characters); use generic capability keywords")
         if q2 not in cleaned:
             cleaned.append(q2)
     if not cleaned:
-        raise ScoutError("at least one non-empty search query is required")
+        raise AirlockError("at least one non-empty search query is required")
     if limit < 1 or limit > 20:
-        raise ScoutError("--limit must be between 1 and 20")
+        raise AirlockError("--limit must be between 1 and 20")
     th = normalize_thresholds(thresholds)
     sources: tuple[tuple[str, Any], ...] = (
         ("clawhub", _search_clawhub_live),
@@ -1176,7 +1203,7 @@ def search_markets(
     # Daemon threads on purpose: a source stuck in a socket read must not keep
     # the process alive past the deadline, so the CLI wall clock stays bounded.
     for name, fn in sources:
-        threading.Thread(target=_worker, args=(name, fn), name=f"skill-scout-{name}", daemon=True).start()
+        threading.Thread(target=_worker, args=(name, fn), name=f"skill-airlock-{name}", daemon=True).start()
 
     pending = {name for name, _fn in sources}
     source_deadline = {name: started + per_source for name in pending}
@@ -1678,7 +1705,7 @@ def manifest_files(root: Path) -> dict[str, dict[str, Any]]:
     """Return hashes for every regular file under root; reject symlinks/specials."""
     root = root.resolve()
     if not root.is_dir():
-        raise ScoutError(f"not a directory: {root}")
+        raise AirlockError(f"not a directory: {root}")
     out: dict[str, dict[str, Any]] = {}
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         base = Path(dirpath)
@@ -1828,7 +1855,7 @@ def audit_directory(root: Path | str) -> dict[str, Any]:
     """Static scan of a directory. Never executes or follows content."""
     root = Path(root).resolve()
     if not root.is_dir():
-        raise ScoutError(f"audit target is not a directory: {root}")
+        raise AirlockError(f"audit target is not a directory: {root}")
     findings: list[dict[str, Any]] = []
     files: dict[str, dict[str, Any]] = {}
     total_bytes = 0
@@ -2005,7 +2032,7 @@ def audit_directory(root: Path | str) -> dict[str, Any]:
         verdict = "CLEAN"
     return {
         "schema": SCHEMA_VERSION,
-        "scanner": f"skill-scout-static/{VERSION}",
+        "scanner": f"skill-airlock-static/{VERSION}",
         "root": str(root),
         "checked_at": utc_now(),
         "verdict": verdict,
@@ -2038,14 +2065,14 @@ _SAFE_CID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$")
 def _safe_part(value: str, what: str) -> str:
     value = value.lstrip("@")
     if not value or value in (".", "..") or not _SAFE_SLUG_RE.fullmatch(value):
-        raise ScoutError(f"invalid {what}: {sanitize_text(value, 100)}")
+        raise AirlockError(f"invalid {what}: {sanitize_text(value, 100)}")
     return value
 
 
 def _safe_owner(value: str) -> str:
     value = value.lstrip("@")
     if not value or not _SAFE_OWNER_RE.fullmatch(value):
-        raise ScoutError(f"invalid owner/handle: {sanitize_text(value, 100)}")
+        raise AirlockError(f"invalid owner/handle: {sanitize_text(value, 100)}")
     return value
 
 
@@ -2059,14 +2086,14 @@ def _new_candidate_id(prefix: str) -> str:
 def _parse_clawhub_target(target: str) -> tuple[str, str, str | None]:
     body = target[len("clawhub:"):]
     if "/" not in body:
-        raise ScoutError("ClawHub target must look like clawhub:owner/slug[@version]")
+        raise AirlockError("ClawHub target must look like clawhub:owner/slug[@version]")
     owner_raw, rest = body.split("/", 1)
     owner = _safe_owner(owner_raw)
     version: str | None = None
     if "@" in rest:
         slug_raw, version = rest.rsplit("@", 1)
         if not _SAFE_VERSION_RE.fullmatch(version):
-            raise ScoutError(f"invalid ClawHub version: {sanitize_text(version, 80)}")
+            raise AirlockError(f"invalid ClawHub version: {sanitize_text(version, 80)}")
     else:
         slug_raw = rest
     slug = _safe_part(slug_raw, "ClawHub slug")
@@ -2085,12 +2112,12 @@ def _parse_github_target(target: str) -> tuple[str, str, str | None, str | None]
     if "@" in body:
         repo_part, ref = body.rsplit("@", 1)
         if not _SAFE_REF_RE.fullmatch(ref) or ".." in ref or ref.startswith("/"):
-            raise ScoutError(f"invalid GitHub ref: {sanitize_text(ref, 120)}")
+            raise AirlockError(f"invalid GitHub ref: {sanitize_text(ref, 120)}")
     else:
         repo_part = body
     segs = repo_part.split("/")
     if len(segs) != 2:
-        raise ScoutError("GitHub target must look like github:owner/repo[@ref][::subdir]")
+        raise AirlockError("GitHub target must look like github:owner/repo[@ref][::subdir]")
     owner = _safe_owner(segs[0])
     repo = _safe_part(segs[1], "GitHub repository")
     return owner, repo, ref, subpath
@@ -2147,11 +2174,11 @@ def _stage_and_audit(
 ) -> dict[str, Any]:
     record_dir = quarantine_root() / candidate_id
     if quarantine_root().is_symlink():
-        raise ScoutError("refusing a symlinked quarantine root")
+        raise AirlockError("refusing a symlinked quarantine root")
     if record_dir.is_symlink():
-        raise ScoutError("refusing a symlinked candidate directory")
+        raise AirlockError("refusing a symlinked candidate directory")
     if record_dir.exists():
-        raise ScoutError(f"candidate record already exists: {candidate_id}")
+        raise AirlockError(f"candidate record already exists: {candidate_id}")
     # The quarantine root itself is created private too; a leaf-only mode would
     # leave the parent directory world-readable on POSIX.
     quarantine_root().mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -2292,7 +2319,7 @@ def inspect_clawhub(owner: str, slug: str, version: str | None = None, *, thresh
     owner = _safe_owner(owner)
     slug = _safe_part(slug, "ClawHub slug")
     if version is not None and not _SAFE_VERSION_RE.fullmatch(version):
-        raise ScoutError("invalid ClawHub version")
+        raise AirlockError("invalid ClawHub version")
     q = urllib.parse.urlencode({"ownerHandle": owner})
     detail = http_get_json(
         f"{CLAWHUB_BASE}/api/v1/skills/{urllib.parse.quote(slug)}?{q}",
@@ -2302,14 +2329,14 @@ def inspect_clawhub(owner: str, slug: str, version: str | None = None, *, thresh
         raise HttpError("unexpected ClawHub detail response")
     actual_owner = sanitize_text((detail.get("owner") or {}).get("handle"), 80)
     if actual_owner.casefold() != owner.casefold():
-        raise ScoutError(f"ClawHub returned owner {actual_owner!r} for requested owner {owner!r}")
+        raise AirlockError(f"ClawHub returned owner {actual_owner!r} for requested owner {owner!r}")
     skill = detail.get("skill") if isinstance(detail.get("skill"), dict) else {}
     latest = detail.get("latestVersion") if isinstance(detail.get("latestVersion"), dict) else {}
     ver = version or sanitize_text(latest.get("version"), 64)
     if not ver:
-        raise ScoutError("ClawHub did not expose a latest version for this skill")
+        raise AirlockError("ClawHub did not expose a latest version for this skill")
     if not _SAFE_VERSION_RE.fullmatch(ver):
-        raise ScoutError("ClawHub returned an unsafe version string")
+        raise AirlockError("ClawHub returned an unsafe version string")
     version_data: Any = None
     scan_data: Any = None
     try:
@@ -2381,7 +2408,7 @@ def _github_repo_and_commit(owner: str, repo: str, ref: str | None) -> tuple[dic
     headers_accept = "application/vnd.github+json"
     meta = http_get_json(f"{GITHUB_API}/repos/{owner}/{repo}", accept=headers_accept, allowed_hosts=GITHUB_API_HOSTS)
     if not isinstance(meta, dict) or meta.get("full_name", "").casefold() != f"{owner}/{repo}".casefold():
-        raise ScoutError("GitHub repository metadata mismatch")
+        raise AirlockError("GitHub repository metadata mismatch")
     use_ref = ref or sanitize_text(meta.get("default_branch") or "main", 120)
     commit = http_get_json(
         f"{GITHUB_API}/repos/{owner}/{repo}/commits/{urllib.parse.quote(use_ref, safe='')}",
@@ -2390,7 +2417,7 @@ def _github_repo_and_commit(owner: str, repo: str, ref: str | None) -> tuple[dic
     )
     sha = sanitize_text((commit.get("sha") if isinstance(commit, dict) else ""), 64)
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
-        raise ScoutError("GitHub did not return a full commit SHA")
+        raise AirlockError("GitHub did not return a full commit SHA")
     return meta, use_ref, sha
 
 
@@ -2467,9 +2494,9 @@ def _resolve_skills_sh_path(owner: str, repo: str, skill_id: str) -> tuple[str, 
         allowed_hosts=GITHUB_API_HOSTS,
     )
     if not isinstance(tree, dict):
-        raise ScoutError("unexpected GitHub tree response")
+        raise AirlockError("unexpected GitHub tree response")
     if tree.get("truncated"):
-        raise ScoutError("GitHub tree response was truncated; pass an explicit github: owner/repo::subdir target instead")
+        raise AirlockError("GitHub tree response was truncated; pass an explicit github: owner/repo::subdir target instead")
     wanted = {skill_id.casefold(), skill_id.rsplit(":", 1)[-1].casefold(), skill_id.replace(":", "-").casefold()}
     candidates: list[str] = []
     for node in tree.get("tree") or []:
@@ -2482,13 +2509,13 @@ def _resolve_skills_sh_path(owner: str, repo: str, skill_id: str) -> tuple[str, 
         if parent.casefold() in wanted:
             candidates.append(path[: -len("/SKILL.md")])
     if not candidates:
-        raise ScoutError(f"could not locate a skill directory named {skill_id!r} in {owner}/{repo}; inspect an explicit github: target instead")
+        raise AirlockError(f"could not locate a skill directory named {skill_id!r} in {owner}/{repo}; inspect an explicit github: target instead")
     if len(candidates) > 1:
         with_skills_dir = [c for c in candidates if "/skills/" in ("/" + c + "/").lower()]
         if len(with_skills_dir) == 1:
             candidates = with_skills_dir
         else:
-            raise ScoutError("multiple candidate skill directories: " + ", ".join(candidates[:8]) + "; use an explicit github: target")
+            raise AirlockError("multiple candidate skill directories: " + ", ".join(candidates[:8]) + "; use an explicit github: target")
     return sha, candidates[0], meta, tree
 
 
@@ -2509,10 +2536,10 @@ def _skills_sh_install_count(skill_name: str, sid: str) -> int | None:
 def inspect_skills_sh(sid: str, *, thresholds: dict[str, Any] | None = None) -> dict[str, Any]:
     sid = sid.strip()
     if not re.fullmatch(r"[A-Za-z0-9_.@:/-]{3,240}", sid) or ".." in sid or sid.startswith("/"):
-        raise ScoutError("invalid skills.sh id")
+        raise AirlockError("invalid skills.sh id")
     segs = sid.split("/")
     if len(segs) < 3:
-        raise ScoutError("skills.sh id must look like owner/repo/skill")
+        raise AirlockError("skills.sh id must look like owner/repo/skill")
     owner, repo = segs[0], segs[1]
     skill_id = "/".join(segs[2:])
     sha, subpath, meta, _ = _resolve_skills_sh_path(owner, repo, skill_id)
@@ -2547,7 +2574,7 @@ def inspect_skillpie(normalized_name: str, *, thresholds: dict[str, Any] | None 
     )
     skill = data.get("skill") if isinstance(data, dict) and isinstance(data.get("skill"), dict) else {}
     if not skill:
-        raise ScoutError(f"SkillPie skill not found: {name}")
+        raise AirlockError(f"SkillPie skill not found: {name}")
     if skill.get("isFree") is not True:
         raise GateError("SkillPie skill is paid; automatic temporary use will not purchase or unlock paid skills")
     metrics = {
@@ -2567,7 +2594,7 @@ def inspect_skillpie(normalized_name: str, *, thresholds: dict[str, Any] | None 
     url = urllib.parse.urljoin(SKILLPIE_BASE + "/", raw_url)
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme != "https" or (parsed.hostname or "").casefold() not in skillpie_hosts:
-        raise ScoutError("SkillPie returned an unexpected download host; refusing to fetch it")
+        raise AirlockError("SkillPie returned an unexpected download host; refusing to fetch it")
     archive, _, _ = http_get(
         url, max_bytes=MAX_ARCHIVE_BYTES, accept="application/zip,*/*", allowed_hosts=skillpie_hosts
     )
@@ -2608,8 +2635,8 @@ def inspect_target(target: str, *, thresholds: dict[str, Any] | None = None) -> 
         return inspect_skillpie(target[len("skillpie:"):], thresholds=thresholds)
     p = Path(target).expanduser()
     if p.is_dir():
-        raise ScoutError("local directories are audited in place with 'audit <path>'; 'inspect' is for marketplace targets")
-    raise ScoutError("unsupported target; use clawhub:owner/slug[@version], github:owner/repo[@ref][::subdir], skills.sh:id, or skillpie:name")
+        raise AirlockError("local directories are audited in place with 'audit <path>'; 'inspect' is for marketplace targets")
+    raise AirlockError("unsupported target; use clawhub:owner/slug[@version], github:owner/repo[@ref][::subdir], skills.sh:id, or skillpie:name")
 
 
 # ---------------------------------------------------------------------------
@@ -2619,19 +2646,19 @@ def inspect_target(target: str, *, thresholds: dict[str, Any] | None = None) -> 
 
 def _candidate_dir(candidate_id: str) -> Path:
     if not _SAFE_CID_RE.fullmatch(candidate_id):
-        raise ScoutError("invalid candidate id")
+        raise AirlockError("invalid candidate id")
     root = quarantine_root()
     if root.is_symlink():
-        raise ScoutError("refusing a symlinked quarantine root")
+        raise AirlockError("refusing a symlinked quarantine root")
     if (root / candidate_id).is_symlink():
-        raise ScoutError("refusing a symlinked candidate directory")
+        raise AirlockError("refusing a symlinked candidate directory")
     base = quarantine_root().resolve()
     rec = (base / candidate_id).resolve()
     try:
         if os.path.commonpath([str(base), str(rec)]) != str(base) or rec == base:
-            raise ScoutError("candidate path escapes quarantine")
+            raise AirlockError("candidate path escapes quarantine")
     except ValueError as exc:
-        raise ScoutError("candidate path escapes quarantine") from exc
+        raise AirlockError("candidate path escapes quarantine") from exc
     return rec
 
 
@@ -2639,13 +2666,13 @@ def load_candidate_report(candidate_id: str) -> dict[str, Any]:
     rec = _candidate_dir(candidate_id)
     rp = rec / "report.json"
     if not rp.is_file() or rp.is_symlink():
-        raise ScoutError(f"candidate report not found: {candidate_id}")
+        raise AirlockError(f"candidate report not found: {candidate_id}")
     try:
         report = _json_load(rp)
     except (OSError, json.JSONDecodeError) as exc:
-        raise ScoutError(f"candidate report is unreadable: {exc}") from exc
+        raise AirlockError(f"candidate report is unreadable: {exc}") from exc
     if not isinstance(report, dict) or report.get("candidate_id") != candidate_id:
-        raise ScoutError("candidate report identity mismatch")
+        raise AirlockError("candidate report identity mismatch")
     return report
 
 
@@ -2692,7 +2719,7 @@ def activate_candidate(
         raise GateError(f"reputation gate not met: {reasons}")
     try:
         fresh_manifest = manifest_files(skill_dir)
-    except (GateError, ScoutError, OSError) as exc:
+    except (GateError, AirlockError, OSError) as exc:
         raise GateError(f"staged files are not safe regular files: {exc}") from exc
     stored_files = report.get("files") if isinstance(report.get("files"), dict) else {}
     if set(fresh_manifest) != set(stored_files):
@@ -2775,7 +2802,7 @@ def activate_candidate(
             "review_acknowledged": bool(acknowledge_review and verdict == "REVIEW"),
             "attestation": "manual review supplied by the calling agent; verify it yourself before relying on it",
         },
-        "cleanup_command": f"python <skill-scout>/scripts/skill_scout.py cleanup {candidate_id}",
+        "cleanup_command": f"python <skill-airlock>/scripts/skill_airlock.py cleanup {candidate_id}",
     }
     _json_dump(rec / "activation.json", activation)
     report["activation"] = {k: activation[k] for k in ("status", "activated_at", "scope", "long_stay", "audit_verdict")}
@@ -2821,10 +2848,10 @@ def _active_temp_candidates(qroot: Path) -> list[str]:
 def cleanup_candidate(candidate_id: str, *, force: bool = False) -> dict[str, Any]:
     qroot = quarantine_root()
     if qroot.is_symlink():
-        raise ScoutError("refusing to clean a symlinked quarantine root")
+        raise AirlockError("refusing to clean a symlinked quarantine root")
     rec = _candidate_dir(candidate_id)
     if rec.is_symlink():
-        raise ScoutError("refusing to clean a symlinked candidate directory")
+        raise AirlockError("refusing to clean a symlinked candidate directory")
     if not rec.exists():
         return {
             "candidate_id": candidate_id,
@@ -2834,9 +2861,9 @@ def cleanup_candidate(candidate_id: str, *, force: bool = False) -> dict[str, An
             "installed_skills_touched": False,
         }
     if not rec.is_dir() or rec.parent != qroot.resolve():
-        raise ScoutError("refusing to clean outside quarantine")
+        raise AirlockError("refusing to clean outside quarantine")
     if not force and _is_in_use(_activation_status(rec)):
-        raise ScoutError(
+        raise AirlockError(
             f"candidate {candidate_id} has an active (or unreadable) temporary activation; "
             "use the plugin tool or pass --force to remove it anyway"
         )
@@ -2852,12 +2879,12 @@ def cleanup_candidate(candidate_id: str, *, force: bool = False) -> dict[str, An
 def cleanup_all(*, skip_active: bool = False, force: bool = False, retain: list[str] | None = None) -> dict[str, Any]:
     qroot = quarantine_root()
     if qroot.is_symlink():
-        raise ScoutError("refusing to clean a symlinked quarantine root")
+        raise AirlockError("refusing to clean a symlinked quarantine root")
     if not qroot.exists():
         return {"status": "clean", "removed": [], "skipped_active": [], "removed_count": 0, "installed_skills_touched": False}
     active = _active_temp_candidates(qroot)
     if active and not skip_active and not force:
-        raise ScoutError(
+        raise AirlockError(
             "quarantine holds active temporary activations: " + ", ".join(active)
             + "; clean them through the plugin tool or pass --skip-active / --force"
         )
@@ -2868,7 +2895,7 @@ def cleanup_all(*, skip_active: bool = False, force: bool = False, retain: list[
     skipped_active: list[str] = []
     for child in sorted(qroot.iterdir()):
         if child.is_symlink():
-            raise ScoutError(f"refusing to clean symlink inside quarantine: {child.name}")
+            raise AirlockError(f"refusing to clean symlink inside quarantine: {child.name}")
         if not child.is_dir():
             continue
         if not force and child.name in protected:
@@ -2963,7 +2990,7 @@ def _format_route_text(data: dict[str, Any]) -> str:
     if not data.get("needs_skill"):
         return f"SKIP_SKILL_DISCOVERY: {data['reason']}"
     queries = ", ".join(data.get("suggested_queries") or [])
-    return f"SCOUT_SKILL: {data['reason']}\nqueries: {queries}"
+    return f"AIRLOCK_SKILL: {data['reason']}\nqueries: {queries}"
 
 
 def _format_report_text(report: dict[str, Any]) -> str:
@@ -3029,9 +3056,9 @@ def _json_string_list(value: str | None, flag: str) -> list[str]:
     try:
         data = json.loads(value)
     except ValueError as exc:
-        raise ScoutError(f"{flag} expects a JSON array of strings") from exc
+        raise AirlockError(f"{flag} expects a JSON array of strings") from exc
     if not isinstance(data, list) or any(not isinstance(item, str) for item in data):
-        raise ScoutError(f"{flag} expects a JSON array of strings")
+        raise AirlockError(f"{flag} expects a JSON array of strings")
     return data
 
 
@@ -3041,15 +3068,15 @@ def _reviewed_files_arg(as_json: str | None, comma_separated: str | None) -> lis
         return [item for item in _json_string_list(as_json, "--reviewed-files-json") if item.strip()]
     if comma_separated:
         return [item for item in comma_separated.split(",") if item.strip()]
-    raise ScoutError("activate requires --reviewed-files or --reviewed-files-json")
+    raise AirlockError("activate requires --reviewed-files or --reviewed-files-json")
 
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        prog="skill_scout.py",
+        prog="skill_airlock.py",
         description="Discover installed skills, search public skill markets, quarantine/audit a candidate, and gate temporary single-task use.",
     )
-    p.add_argument("--version", action="version", version=f"skill-scout {VERSION}")
+    p.add_argument("--version", action="version", version=f"skill-airlock {VERSION}")
     sub = p.add_subparsers(dest="command", required=True)
 
     pi = sub.add_parser("scan-installed", help="Scan local user skill roots and rank by keyword overlap")
@@ -3141,7 +3168,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(_format_search_text(data))
             return 0
         if args.command == "route":
-            env_mode = str(os.environ.get("SKILL_SCOUT_EXPLORATORY_MODE", "")).strip().casefold() in ("1", "true", "yes", "on")
+            env_mode = str(_env_first("SKILL_AIRLOCK_EXPLORATORY_MODE", "SKILL_SCOUT_EXPLORATORY_MODE") or "").strip().casefold() in ("1", "true", "yes", "on")
             data = route_task(args.task, exploratory=args.exploratory_mode or env_mode)
             if args.json:
                 _print_json(data)
@@ -3178,14 +3205,14 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"Read and apply: {activation['skill_md']}")
                 print(f"Audit verdict: {activation['audit_verdict']} | reviewed files: {len(activation['review']['reviewed_files'])}")
                 if activation.get("long_stay"):
-                    print(f"When the long-stay task is truly finished: python <skill-scout>/scripts/skill_scout.py cleanup {activation['candidate_id']}")
+                    print(f"When the long-stay task is truly finished: python <skill-airlock>/scripts/skill_airlock.py cleanup {activation['candidate_id']}")
                 else:
                     print("After the task: leave this single-task activation active for the host retention window (default 5 min) so the user can promote it to long-stay; the host cleans it automatically.")
-                    print(f"Cleanup immediately only when the user asks to remove it now: python <skill-scout>/scripts/skill_scout.py cleanup {activation['candidate_id']}")
+                    print(f"Cleanup immediately only when the user asks to remove it now: python <skill-airlock>/scripts/skill_airlock.py cleanup {activation['candidate_id']}")
             return 0
         if args.command == "cleanup":
             if bool(args.all) == bool(args.candidate_id):
-                raise ScoutError("cleanup requires either a candidate_id or --all (not both)")
+                raise AirlockError("cleanup requires either a candidate_id or --all (not both)")
             if args.all:
                 result = cleanup_all(
                     skip_active=bool(args.skip_active),
@@ -3210,14 +3237,14 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"{r['candidate_id']} | audit={r['audit_verdict']} | reputation_eligible={r['reputation_eligible']} | activation={r['activation']}")
                     print(f"  target={r['target']} | path={r['staged_path']}")
             return 0
-        raise ScoutError("unknown command")
+        raise AirlockError("unknown command")
     except GateError as exc:
         if getattr(args, "json", False):
             _print_json({"error": "gate_rejected", "message": str(exc)})
         else:
             print(f"GATE_REJECTED: {exc}", file=sys.stderr)
         return 3
-    except ScoutError as exc:
+    except AirlockError as exc:
         if getattr(args, "json", False):
             _print_json({"error": type(exc).__name__, "message": str(exc)})
         else:

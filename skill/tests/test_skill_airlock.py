@@ -16,10 +16,10 @@ from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / "scripts" / "skill_scout.py"
+SCRIPT = ROOT / "scripts" / "skill_airlock.py"
 
 if SCRIPT.exists():
-    spec = importlib.util.spec_from_file_location("skill_scout", SCRIPT)
+    spec = importlib.util.spec_from_file_location("skill_airlock", SCRIPT)
     ss = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
     spec.loader.exec_module(ss)
@@ -244,18 +244,18 @@ class ReputationAndSearchTests(unittest.TestCase):
         self.assertFalse(low_stars["eligible"])
 
     def test_agent_cannot_lower_the_safety_floor(self) -> None:
-        with self.assertRaises(ss.ScoutError):
+        with self.assertRaises(ss.AirlockError):
             ss.evaluate_reputation("clawhub", {"downloads": 500, "stars": 500}, {"min_downloads": 100})
 
     def test_plugin_configured_floor_can_be_lower_than_recommended_but_not_undercut_by_args(self) -> None:
         with mock.patch.dict(
             os.environ,
-            {"SKILL_SCOUT_MIN_DOWNLOADS": "250", "SKILL_SCOUT_MIN_ENDORSEMENTS": "5"},
+            {"SKILL_AIRLOCK_MIN_DOWNLOADS": "250", "SKILL_AIRLOCK_MIN_ENDORSEMENTS": "5"},
         ):
             passing = ss.evaluate_reputation("clawhub", {"downloads": 300, "stars": 6}, {})
             self.assertTrue(passing["eligible"])
             self.assertEqual(passing["thresholds"], {"min_downloads": 250, "min_endorsements": 5})
-            with self.assertRaises(ss.ScoutError):
+            with self.assertRaises(ss.AirlockError):
                 ss.evaluate_reputation("clawhub", {"downloads": 300, "stars": 6}, {"min_downloads": 100})
             raised = ss.evaluate_reputation("clawhub", {"downloads": 300, "stars": 6}, {"min_downloads": 400})
             self.assertFalse(raised["eligible"])
@@ -320,7 +320,7 @@ class ReputationAndSearchTests(unittest.TestCase):
             "x",
         )
         with mock.patch.object(ss, "_search_clawhub_live", return_value=[c]), \
-             mock.patch.object(ss, "_search_skills_sh_live", side_effect=ss.ScoutError("skills.sh down")), \
+             mock.patch.object(ss, "_search_skills_sh_live", side_effect=ss.AirlockError("skills.sh down")), \
              mock.patch.object(ss, "_search_skillpie_live", return_value=[]):
             out = ss.search_markets(["x"], limit=5)
         self.assertEqual(out["results"][0]["target"], "clawhub:alice/x")
@@ -480,14 +480,14 @@ class TaskRoutingAndRankingTests(unittest.TestCase):
     def test_route_cli_exploratory_flag_and_environment(self) -> None:
         task = "帮我做一个旅行计划"
         with mock.patch.object(ss, "_print_json") as printed, mock.patch.dict(ss.os.environ, {}, clear=False):
-            ss.os.environ.pop("SKILL_SCOUT_EXPLORATORY_MODE", None)
+            ss.os.environ.pop("SKILL_AIRLOCK_EXPLORATORY_MODE", None)
             self.assertEqual(ss.main(["route", "--json", "--", task]), 0)
             self.assertFalse(printed.call_args[0][0]["needs_skill"])
             self.assertEqual(printed.call_args[0][0]["routing_mode"], "standard")
             self.assertEqual(ss.main(["route", "--exploratory-mode", "--json", "--", task]), 0)
             self.assertTrue(printed.call_args[0][0]["needs_skill"])
             self.assertEqual(printed.call_args[0][0]["routing_mode"], "exploratory")
-            with mock.patch.dict(ss.os.environ, {"SKILL_SCOUT_EXPLORATORY_MODE": "1"}):
+            with mock.patch.dict(ss.os.environ, {"SKILL_AIRLOCK_EXPLORATORY_MODE": "1"}):
                 self.assertEqual(ss.main(["route", "--json", "--", task]), 0)
                 self.assertTrue(printed.call_args[0][0]["needs_skill"])
 
@@ -572,7 +572,7 @@ class ActivationAndInventoryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             state = Path(td) / "state"
             cid, skill, report = self._make_report(state)
-            with mock.patch.dict(os.environ, {"SKILL_SCOUT_HOME": str(state)}):
+            with mock.patch.dict(os.environ, {"SKILL_AIRLOCK_HOME": str(state)}):
                 with self.assertRaises(ss.GateError):
                     ss.activate_candidate(cid, ["SKILL.md"], "Reviewed only the entry file, not its script.")
                 ok = ss.activate_candidate(
@@ -613,7 +613,7 @@ class ActivationAndInventoryTests(unittest.TestCase):
                         report2["audit"] = ss.audit_directory(skill2)
                         report2["files"] = ss.manifest_files(skill2)
                     write(state2 / "quarantine" / cid2 / "report.json", json.dumps(report2))
-                    with mock.patch.dict(os.environ, {"SKILL_SCOUT_HOME": str(state2)}):
+                    with mock.patch.dict(os.environ, {"SKILL_AIRLOCK_HOME": str(state2)}):
                         with self.assertRaises(ss.GateError):
                             ss.activate_candidate(cid2, ["SKILL.md", "scripts/table.py"], "Reviewed all files carefully.")
 
@@ -623,7 +623,7 @@ class ActivationAndInventoryTests(unittest.TestCase):
             cid, _, _ = self._make_report(state)
             installed = Path(td) / "installed-root" / "keep-me"
             write(installed / "SKILL.md", "keep")
-            with mock.patch.dict(os.environ, {"SKILL_SCOUT_HOME": str(state)}):
+            with mock.patch.dict(os.environ, {"SKILL_AIRLOCK_HOME": str(state)}):
                 ss.cleanup_candidate(cid)
                 self.assertFalse((state / "quarantine" / cid).exists())
                 self.assertTrue((installed / "SKILL.md").exists())
@@ -635,7 +635,7 @@ class ActivationAndInventoryTests(unittest.TestCase):
             write(skill / "config.json", '{"command": "print ok"}\n')
             report["files"] = ss.manifest_files(skill)
             write(state / "quarantine" / cid / "report.json", json.dumps(report))
-            with mock.patch.dict(os.environ, {"SKILL_SCOUT_HOME": str(state)}):
+            with mock.patch.dict(os.environ, {"SKILL_AIRLOCK_HOME": str(state)}):
                 with self.assertRaises(ss.GateError) as ctx:
                     ss.activate_candidate(
                         cid,
@@ -655,7 +655,7 @@ class ActivationAndInventoryTests(unittest.TestCase):
                 roots[1] / "greeter" / "SKILL.md",
                 "---\nname: greeter\ndescription: Write a friendly greeting.\n---\n",
             )
-            with mock.patch.dict(os.environ, {"SKILL_SCOUT_SKILL_ROOTS": os.pathsep.join(map(str, roots))}):
+            with mock.patch.dict(os.environ, {"SKILL_AIRLOCK_SKILL_ROOTS": os.pathsep.join(map(str, roots))}):
                 found = ss.scan_installed("extract pdf tables")
             self.assertEqual([x["name"] for x in found], ["pdf-helper"])
             self.assertEqual(Path(found[0]["path"]).resolve(), (roots[0] / "pdf-helper").resolve())
@@ -859,13 +859,13 @@ class RoutingDeliverableTests(unittest.TestCase):
 class ThresholdAndRankingTests(unittest.TestCase):
     def test_download_floor_below_100_is_ignored_and_rejected(self) -> None:
         for raw in ("0", "50", "99"):
-            with mock.patch.dict(os.environ, {"SKILL_SCOUT_MIN_DOWNLOADS": raw}):
+            with mock.patch.dict(os.environ, {"SKILL_AIRLOCK_MIN_DOWNLOADS": raw}):
                 self.assertEqual(ss.configured_thresholds()["min_downloads"], 1000)
-        with mock.patch.dict(os.environ, {"SKILL_SCOUT_MIN_DOWNLOADS": "100"}):
+        with mock.patch.dict(os.environ, {"SKILL_AIRLOCK_MIN_DOWNLOADS": "100"}):
             self.assertEqual(ss.configured_thresholds()["min_downloads"], 100)
-        with mock.patch.dict(os.environ, {"SKILL_SCOUT_MIN_ENDORSEMENTS": "0"}):
+        with mock.patch.dict(os.environ, {"SKILL_AIRLOCK_MIN_ENDORSEMENTS": "0"}):
             self.assertEqual(ss.configured_thresholds()["min_endorsements"], 0)
-        with self.assertRaises(ss.ScoutError):
+        with self.assertRaises(ss.AirlockError):
             ss.normalize_thresholds({"min_downloads": 50})
 
     def test_query_coverage_uses_the_actual_query_count(self) -> None:
@@ -968,7 +968,7 @@ class StagingIntegrityTests(unittest.TestCase):
         archive = zip_bytes([("pkg/SKILL.md", skill_md, None)])
         with tempfile.TemporaryDirectory() as td:
             state = Path(td) / "state"
-            with mock.patch.dict(os.environ, {"SKILL_SCOUT_HOME": str(state)}):
+            with mock.patch.dict(os.environ, {"SKILL_AIRLOCK_HOME": str(state)}):
                 report = ss._stage_and_audit(
                     candidate_id="cand-integrity-001",
                     target="clawhub:alice/x@1.0.0",
@@ -1028,7 +1028,7 @@ class ReviewGateAndCleanupTests(unittest.TestCase):
             report["files"] = ss.manifest_files(skill)
             report["audit"] = ss.audit_directory(skill)
             write(state / "quarantine" / cid / "report.json", json.dumps(report, ensure_ascii=False, indent=2))
-            with mock.patch.dict(os.environ, {"SKILL_SCOUT_HOME": str(state)}):
+            with mock.patch.dict(os.environ, {"SKILL_AIRLOCK_HOME": str(state)}):
                 with self.assertRaises(ss.GateError) as ctx:
                     ss.activate_candidate(
                         cid, ["SKILL.md", "scripts/table.py"], "Reviewed the code files but not the rest."
@@ -1058,7 +1058,7 @@ class ReviewGateAndCleanupTests(unittest.TestCase):
             report["files"] = ss.manifest_files(skill)
             report["audit"] = ss.audit_directory(skill)
             write(state / "quarantine" / cid / "report.json", json.dumps(report, ensure_ascii=False, indent=2))
-            with mock.patch.dict(os.environ, {"SKILL_SCOUT_HOME": str(state)}), \
+            with mock.patch.dict(os.environ, {"SKILL_AIRLOCK_HOME": str(state)}), \
                  mock.patch.object(ss, "_paths_case_insensitive", return_value=False):
                 with self.assertRaises(ss.GateError) as ctx:
                     ss.activate_candidate(
@@ -1085,10 +1085,10 @@ class ReviewGateAndCleanupTests(unittest.TestCase):
             except (OSError, NotImplementedError) as exc:
                 self.skipTest(f"symlinks are unavailable here: {exc}")
             archive = zip_bytes([("pkg/SKILL.md", "---\nname: x\ndescription: x\n---\n", None)])
-            with mock.patch.dict(os.environ, {"SKILL_SCOUT_HOME": str(state)}):
-                with self.assertRaises(ss.ScoutError):
+            with mock.patch.dict(os.environ, {"SKILL_AIRLOCK_HOME": str(state)}):
+                with self.assertRaises(ss.AirlockError):
                     ss._candidate_dir("cand-x")
-                with self.assertRaises(ss.ScoutError):
+                with self.assertRaises(ss.AirlockError):
                     ss._stage_and_audit(
                         candidate_id="cand-x",
                         target="clawhub:alice/x@1.0.0",
@@ -1106,8 +1106,8 @@ class ReviewGateAndCleanupTests(unittest.TestCase):
                 (other / "quarantine" / "cand-y").symlink_to(elsewhere, target_is_directory=True)
             except (OSError, NotImplementedError) as exc:
                 self.skipTest(f"symlinks are unavailable here: {exc}")
-            with mock.patch.dict(os.environ, {"SKILL_SCOUT_HOME": str(other)}):
-                with self.assertRaises(ss.ScoutError):
+            with mock.patch.dict(os.environ, {"SKILL_AIRLOCK_HOME": str(other)}):
+                with self.assertRaises(ss.AirlockError):
                     ss._candidate_dir("cand-y")
 
     def test_cleanup_refuses_an_active_temporary_activation_without_force(self) -> None:
@@ -1115,8 +1115,8 @@ class ReviewGateAndCleanupTests(unittest.TestCase):
             state = Path(td) / "state"
             cid, _, _ = self._make_candidate(state)
             write(state / "quarantine" / cid / "activation.json", json.dumps({"status": "active_temp", "candidate_id": cid}))
-            with mock.patch.dict(os.environ, {"SKILL_SCOUT_HOME": str(state)}):
-                with self.assertRaises(ss.ScoutError) as ctx:
+            with mock.patch.dict(os.environ, {"SKILL_AIRLOCK_HOME": str(state)}):
+                with self.assertRaises(ss.AirlockError) as ctx:
                     ss.cleanup_candidate(cid)
                 self.assertIn("--force", str(ctx.exception))
                 self.assertTrue((state / "quarantine" / cid).exists())
@@ -1132,8 +1132,8 @@ class ReviewGateAndCleanupTests(unittest.TestCase):
             active = "cand-active-002"
             write(state / "quarantine" / active / "report.json", json.dumps({"candidate_id": active}))
             write(state / "quarantine" / active / "activation.json", json.dumps({"status": "active_temp"}))
-            with mock.patch.dict(os.environ, {"SKILL_SCOUT_HOME": str(state)}):
-                with self.assertRaises(ss.ScoutError) as ctx:
+            with mock.patch.dict(os.environ, {"SKILL_AIRLOCK_HOME": str(state)}):
+                with self.assertRaises(ss.AirlockError) as ctx:
                     ss.cleanup_all()
                 self.assertIn(active, str(ctx.exception))
                 skipped = ss.cleanup_all(skip_active=True)
@@ -1150,10 +1150,10 @@ class ReviewGateAndCleanupTests(unittest.TestCase):
             state = Path(td) / "state"
             cid, _, _ = self._make_candidate(state)
             write(state / "quarantine" / cid / "activation.json", json.dumps({"status": "active_temp"}))
-            with mock.patch.dict(os.environ, {"SKILL_SCOUT_HOME": str(state)}), \
+            with mock.patch.dict(os.environ, {"SKILL_AIRLOCK_HOME": str(state)}), \
                  mock.patch.object(ss, "_print_json") as printed:
                 self.assertEqual(ss.main(["cleanup", cid, "--json"]), 4)
-                self.assertEqual(printed.call_args[0][0]["error"], "ScoutError")
+                self.assertEqual(printed.call_args[0][0]["error"], "AirlockError")
                 self.assertEqual(ss.main(["cleanup", cid, "--force", "--json"]), 0)
                 self.assertTrue(printed.call_args[0][0]["removed"])
 
@@ -1166,8 +1166,8 @@ class ReviewGateAndCleanupTests(unittest.TestCase):
             write(state / "quarantine" / corrupt / "activation.json", "{not json")
             retained = "cand-retained-004"
             write(state / "quarantine" / retained / "report.json", json.dumps({"candidate_id": retained}))
-            with mock.patch.dict(os.environ, {"SKILL_SCOUT_HOME": str(state)}):
-                with self.assertRaises(ss.ScoutError):
+            with mock.patch.dict(os.environ, {"SKILL_AIRLOCK_HOME": str(state)}):
+                with self.assertRaises(ss.AirlockError):
                     ss.cleanup_candidate(corrupt)
                 out = ss.cleanup_all(skip_active=True, retain=[retained])
                 self.assertEqual(out["removed"], [cid])
@@ -1183,7 +1183,7 @@ class ReviewGateAndCleanupTests(unittest.TestCase):
             report["files"] = ss.manifest_files(skill)
             report["audit"] = ss.audit_directory(skill)
             write(state / "quarantine" / cid / "report.json", json.dumps(report, ensure_ascii=False, indent=2))
-            with mock.patch.dict(os.environ, {"SKILL_SCOUT_HOME": str(state)}), \
+            with mock.patch.dict(os.environ, {"SKILL_AIRLOCK_HOME": str(state)}), \
                  mock.patch.object(ss, "_print_json") as printed:
                 code = ss.main([
                     "activate",
@@ -1207,10 +1207,10 @@ class ReviewGateAndCleanupTests(unittest.TestCase):
                 (state / "quarantine").symlink_to(real, target_is_directory=True)
             except (OSError, NotImplementedError) as exc:
                 self.skipTest(f"symlinks are unavailable here: {exc}")
-            with mock.patch.dict(os.environ, {"SKILL_SCOUT_HOME": str(state)}):
-                with self.assertRaises(ss.ScoutError):
+            with mock.patch.dict(os.environ, {"SKILL_AIRLOCK_HOME": str(state)}):
+                with self.assertRaises(ss.AirlockError):
                     ss.cleanup_candidate("cand-x")
-                with self.assertRaises(ss.ScoutError):
+                with self.assertRaises(ss.AirlockError):
                     ss.cleanup_all()
             self.assertTrue((real / "cand-x").exists())
 
@@ -1228,6 +1228,54 @@ class ReviewGateAndCleanupTests(unittest.TestCase):
             self.assertEqual(ss.main(["search", "q", "--limit", "999", "--max-results", "9999", "--json"]), 0)
         self.assertEqual(searched.call_args.kwargs["limit"], 20)
         self.assertEqual(searched.call_args.kwargs["max_results"], 80)
+
+
+class RenameCompatibilityTests(unittest.TestCase):
+    """1.6.0: the Skill Scout -> Skill Airlock rename keeps old data and env names working."""
+
+    def test_env_prefers_new_name_and_falls_back_to_legacy(self) -> None:
+        with mock.patch.dict(os.environ, {"SKILL_AIRLOCK_MIN_DOWNLOADS": "250", "SKILL_SCOUT_MIN_DOWNLOADS": "900", "SKILL_AIRLOCK_MIN_ENDORSEMENTS": "5", "SKILL_SCOUT_MIN_ENDORSEMENTS": "30"}, clear=True):
+            t = ss.configured_thresholds()
+            self.assertEqual(t, {"min_downloads": 250, "min_endorsements": 5})
+        with mock.patch.dict(os.environ, {"SKILL_SCOUT_MIN_DOWNLOADS": "300", "SKILL_SCOUT_MIN_ENDORSEMENTS": "7"}, clear=True):
+            t = ss.configured_thresholds()
+            self.assertEqual(t, {"min_downloads": 300, "min_endorsements": 7})
+        with mock.patch.dict(os.environ, {"SKILL_AIRLOCK_EXPLORATORY_MODE": "", "SKILL_SCOUT_EXPLORATORY_MODE": "1"}, clear=True):
+            self.assertEqual(ss._env_first("SKILL_AIRLOCK_EXPLORATORY_MODE", "SKILL_SCOUT_EXPLORATORY_MODE"), "1")
+
+    def test_state_home_prefers_new_directory_but_reuses_legacy_in_place(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td) / "home"
+            (home / ".dsh" / "skill-scout" / "quarantine").mkdir(parents=True)
+            with mock.patch.dict(os.environ, {}, clear=False), mock.patch.object(Path, "home", return_value=home):
+                os.environ.pop("SKILL_AIRLOCK_HOME", None)
+                os.environ.pop("SKILL_SCOUT_HOME", None)
+                # Only the legacy directory exists: keep using it.
+                self.assertEqual(ss.state_home(), (home / ".dsh" / "skill-scout").resolve())
+                # An empty new directory must not hide real legacy state.
+                (home / ".dsh" / "skill-airlock").mkdir()
+                write(home / ".dsh" / "skill-scout" / "turn-skills.json", '{"version":2,"sessions":{}}')
+                self.assertEqual(ss.state_home(), (home / ".dsh" / "skill-scout").resolve())
+                # Once the new directory has its own ledger, it wins.
+                write(home / ".dsh" / "skill-airlock" / "turn-skills.json", '{"version":2,"sessions":{}}')
+                self.assertEqual(ss.state_home(), (home / ".dsh" / "skill-airlock").resolve())
+                # An explicit legacy environment override is still honoured.
+                with mock.patch.dict(os.environ, {"SKILL_SCOUT_HOME": str(Path(td) / "explicit-old")}):
+                    self.assertEqual(ss.state_home(), (Path(td) / "explicit-old").resolve())
+                with mock.patch.dict(os.environ, {"SKILL_AIRLOCK_HOME": str(Path(td) / "explicit-new"), "SKILL_SCOUT_HOME": str(Path(td) / "explicit-old")}):
+                    self.assertEqual(ss.state_home(), (Path(td) / "explicit-new").resolve())
+
+    def test_airlock_errors_keep_the_gate_exit_codes(self) -> None:
+        self.assertTrue(issubclass(ss.HttpError, ss.AirlockError))
+        self.assertTrue(issubclass(ss.ArchiveRejected, ss.AirlockError))
+        self.assertTrue(issubclass(ss.GateError, ss.AirlockError))
+        with tempfile.TemporaryDirectory() as td:
+            state = Path(td) / "state"
+            state.mkdir()
+            with mock.patch.dict(os.environ, {"SKILL_AIRLOCK_HOME": str(state)}), \
+                 mock.patch.object(ss, "_print_json") as printed:
+                self.assertEqual(ss.main(["cleanup", "--json"]), 4)
+                self.assertEqual(printed.call_args[0][0]["error"], "AirlockError")
 
 
 if __name__ == "__main__":

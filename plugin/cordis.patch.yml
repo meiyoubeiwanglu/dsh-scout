@@ -1,4 +1,4 @@
 - insert:
-    - id: skill-scout
-      name: "dsh-skill-scout"
+    - id: skill-airlock
+      name: "dsh-skill-airlock"
       config: {}

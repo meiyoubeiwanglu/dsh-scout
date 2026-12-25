@@ -1,4 +1,4 @@
-# Skill Scout
+# Skill Airlock
 
 一个给 DeepSeek Harness 用的按需技能路由与安全试用技能：**先找已装技能；有缺口再查公开技能市场；口碑与独立代码审计都过关后，隔离临时使用，绝不安装到技能目录。**
 
@@ -9,7 +9,7 @@
 | 已有方案 | 接近之处 | 为什么不能直接满足要求 |
 |---|---|---|
 | 已安装的 `find-skills` | 能发现 skills.sh 上的技能并给安装命令 | 只负责搜索/安装建议；不自动做声誉门槛、代码审计、隔离临时使用 |
-| [skill-airlock](https://github.com/OoneBreath/skill-airlock) | 最接近：本地索引、quarantine、静态审计、once/temp/keep、哈希与复核 | 只搜索自己配置并镜像的目录，不是带下载量/评价门槛的市场检索；默认要求用户看过报告并同意；Windows 无脚本执行沙箱；0.6.0 alpha，GitHub 0 stars |
+| 同名外部项目 [OoneBreath/skill-airlock](https://github.com/OoneBreath/skill-airlock)（与本项目的 Skill Airlock 无关，仅名称相同） | 思路最接近：本地索引、quarantine、静态审计、once/temp/keep、哈希与复核 | 只搜索自己配置并镜像的目录，不是带下载量/评价门槛的市场检索；默认要求用户看过报告并同意；Windows 无脚本执行沙箱；0.6.0 alpha，GitHub 0 stars |
 | [skillx](https://github.com/skillx-run/skillx) | 可免安装运行技能，有静态扫描 | 是外部 Rust CLI（不是 DSH 原生技能工作流）；由用户显式执行 `skillx run`，没有市场口碑阈值与人工逐行复核；GitHub 3 stars（调研时） |
 | [skill-security-audit](https://github.com/smartchainark/skill-security-audit) | 恶意模式扫描 | 只审计，不负责找技能、看口碑或临时试用 |
 
@@ -18,22 +18,22 @@
 ## 文件
 
 - `SKILL.md`：给代理的完整工作流与硬规则（安装后由 DSH 的 `skill` 工具加载）。
-- `scripts/skill_scout.py`：仅用 Python 标准库；负责检索、市场主 API 取数、声誉门槛、安全解包、静态审计、激活门、清理。
+- `scripts/skill_airlock.py`：仅用 Python 标准库；负责检索、市场主 API 取数、声誉门槛、安全解包、静态审计、激活门、清理。
 - `references/security-policy.md`：数据来源、规则类型、证据字段与限制。
-- `tests/test_skill_scout.py`：覆盖恶意样本、无害误报校准、ZIP 路径穿越/符号链接/体积上限、声誉阈值、激活门、篡改检测、清理边界、任务路由（标准与探索模式）、关键词规范化、口碑排序的离线测试；数量以运行输出为准。
+- `tests/test_skill_airlock.py`：覆盖恶意样本、无害误报校准、ZIP 路径穿越/符号链接/体积上限、声誉阈值、激活门、篡改检测、清理边界、任务路由（标准与探索模式）、关键词规范化、口碑排序的离线测试；数量以运行输出为准。
 
 ## 使用
 
-安装后，代理在非平凡任务开始前加载 `skill-scout`，然后：
+安装后，代理在非平凡任务开始前加载 `skill-airlock`，然后：
 
 ```text
-python "<skill-scout>/scripts/skill_scout.py" scan-installed "<能力关键词>" --json
-python "<skill-scout>/scripts/skill_scout.py" search "<关键词1>" "<关键词2>" --limit 8 --json
-python "<skill-scout>/scripts/skill_scout.py" inspect "clawhub:owner/slug" --json
+python "<skill-airlock>/scripts/skill_airlock.py" scan-installed "<能力关键词>" --json
+python "<skill-airlock>/scripts/skill_airlock.py" search "<关键词1>" "<关键词2>" --limit 8 --json
+python "<skill-airlock>/scripts/skill_airlock.py" inspect "clawhub:owner/slug" --json
 # 阅读暂存 SKILL.md 和全部 code/active-text/config 文件并填写真实复核记录
-python "<skill-scout>/scripts/skill_scout.py" activate "<candidate-id>" --reviewed-files "SKILL.md,scripts/a.py,config.json" --notes "<≥20 字复核记录>"
+python "<skill-airlock>/scripts/skill_airlock.py" activate "<candidate-id>" --reviewed-files "SKILL.md,scripts/a.py,config.json" --notes "<≥20 字复核记录>"
 # 只把输出的暂存 SKILL.md 当作当前任务的临时参考流程
-python "<skill-scout>/scripts/skill_scout.py" cleanup "<candidate-id>"
+python "<skill-airlock>/scripts/skill_airlock.py" cleanup "<candidate-id>"
 ```
 
 `inspect` 支持：
@@ -45,7 +45,7 @@ python "<skill-scout>/scripts/skill_scout.py" cleanup "<candidate-id>"
 
 ## 默认安全底线
 
-- 默认推荐门槛：技能级下载/安装量 ≥ **1000**，技能级评价（ClawHub stars / SkillPie likes）≥ **20**。安装插件后可在 **设置 → 技能侦察** 中由用户调整；CLI/工具单次参数只能提高当前配置门槛，不能绕开设置调低；脚本侧对下载量另有绝对下限 **100**（环境变量低于 100 会被忽略，显式参数低于 100 直接报错）。
+- 默认推荐门槛：技能级下载/安装量 ≥ **1000**，技能级评价（ClawHub stars / SkillPie likes）≥ **20**。安装插件后可在 **设置 → 技能气闸** 中由用户调整；CLI/工具单次参数只能提高当前配置门槛，不能绕开设置调低；脚本侧对下载量另有绝对下限 **100**（环境变量低于 100 会被忽略，显式参数低于 100 直接报错）。
 - `activate` 的必需复核集合包含 `SKILL.md` 与全部 `code`/`active-text`/`config`/`text` 文件（`text` 为无扩展名、无 shebang 的文本文件）；超长行（> 4000 字符）按窗口分段扫描并产出一条 medium `oversized-line` 发现，仍需人工整行通读。
 - 所有 HTTP 请求固定主机白名单，并在每一跳重定向**发请求前**校验协议与主机；白名单外的重定向直接拒绝。
 - `skills.sh` 搜索 API 没有技能级评价，因此只当发现线索；付费 SkillPie 不自动解锁。
@@ -57,7 +57,7 @@ python "<skill-scout>/scripts/skill_scout.py" cleanup "<candidate-id>"
 ## 验证
 
 ```powershell
-python -m py_compile scripts/skill_scout.py
+python -m py_compile scripts/skill_airlock.py
 python -m unittest discover -s tests -v
 ```
 
@@ -114,7 +114,7 @@ python -m unittest discover -s tests -v
 
 - 核心路由原则改为“加入合适技能能让结果更好就检索，没有实际帮助就不添加”；`needs_skill=true` 只表示值得检查，不等于必须激活。
 - 标准模式小幅扩展：明确涉及真实技能对象/动作的“如何/怎么…”问题（如“如何写PPT”）与提到具体对象并直接求助的任务（如“帮我看看这份PPT”）进入检索；问候、基础定义、简单计算、普通网页查询与推荐清单仍跳过。
-- 新增探索模式：CLI `route --exploratory-mode` 或环境变量 `SKILL_SCOUT_EXPLORATORY_MODE=1` 开启；插件设置中的“探索模式”会自动把该模式传给工具。它较大幅度放宽“是否开始检索”的触发，支持部分领域匹配与带具体动作的通用任务（计划、写作、学习、翻译、信息整理、创意决策等）并给出通用检索词，仍跳过问候、简单计算、基础定义、纯单步查询与简单推荐清单。
+- 新增探索模式：CLI `route --exploratory-mode` 或环境变量 `SKILL_AIRLOCK_EXPLORATORY_MODE=1` 开启；插件设置中的“探索模式”会自动把该模式传给工具。它较大幅度放宽“是否开始检索”的触发，支持部分领域匹配与带具体动作的通用任务（计划、写作、学习、翻译、信息整理、创意决策等）并给出通用检索词，仍跳过问候、简单计算、基础定义、纯单步查询与简单推荐清单。
 - `route` 输出新增 `routing_mode`（`standard` / `exploratory`）、`exploratory`，探索模式的通用命中带 `general_hint`；推荐准入门槛、隔离、静态审计、逐文件复核与激活门均不放宽。
 
 ### 1.5.2 审核修复（安全与健壮性）
@@ -136,6 +136,12 @@ python -m unittest discover -s tests -v
 - 复核路径在大小写敏感的系统上必须与暂存路径大小写完全一致；Windows/macOS 仍允许大小写不敏感匹配。
 - `oversized-line` 提示文案与实际扫描方式一致（整行匹配，极长行分段扫描）。
 - 测试 66 项（Windows 下符号链接相关用例因无特权跳过 2 项）。
+
+### 1.6.0 Skill Airlock 更名
+
+- 技能与脚本更名为 `skill-airlock` / `skill_airlock.py`；错误类型 `AirlockError`；`User-Agent`、审计扫描器标识与线程名同步更名。
+- 数据目录优先 `~/.dsh/skill-airlock`；若只有旧的 `~/.dsh/skill-scout`，或新目录没有数据而旧目录仍有调用记录/隔离候选，则继续使用旧目录。环境变量新名字 `SKILL_AIRLOCK_*` 优先，旧 `SKILL_SCOUT_*` 仍可识别。
+- 路由结论值 `decision: "scout"` 保持不变，避免破坏既有消费方。
 
 ## 已知限制
 

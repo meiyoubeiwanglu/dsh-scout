@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
@@ -30,6 +30,7 @@ import {
   recordTurnSkillOutcomeDetailed,
   recordTurnSkillOutcome,
   recordUntrackedActivation,
+  resolveActivityRoot,
   resolveSkillInfo,
   setSkillMode,
   stripFrontmatter,
@@ -105,26 +106,26 @@ function makeFakeCtx() {
 test("apply registers runtime skill, native tool, and routing guidance", () => {
   const ctx = makeFakeCtx();
   apply(ctx);
-  assert.ok(ctx.registeredTools.has("skill_scout"));
-  assert.ok(ctx.registeredSkills.has("skill-scout"));
-  assert.ok(ctx.sections.has("skill-scout-routing"));
-  const skill = ctx.registeredSkills.get("skill-scout");
+  assert.ok(ctx.registeredTools.has("skill_airlock"));
+  assert.ok(ctx.registeredSkills.has("skill-airlock"));
+  assert.ok(ctx.sections.has("skill-airlock-routing"));
+  const skill = ctx.registeredSkills.get("skill-airlock");
   assert.equal(skill.source, "runtime");
-  assert.equal(skill.provider, "dsh-skill-scout");
+  assert.equal(skill.provider, "dsh-skill-airlock");
   assert.deepEqual(skill.invocation, { modelInvocable: true, userInvocable: false });
   assert.equal(skill.resourceBase.kind, "directory");
   assert.ok(!skill.content.trimStart().startsWith("---"));
-  assert.match(skill.content, /^# Skill Scout/);
+  assert.match(skill.content, /^# Skill Airlock/);
   assert.match(skill.description, /^Use before tasks when an installed or marketplace skill could materially improve the result/);
   assert.match(skill.description, /If adding a skill would not genuinely help, do not add one/);
-  assert.ok(statSync(join(skill.resourceBase.path, "scripts", "skill_scout.py")).isFile());
-  const tool = ctx.registeredTools.get("skill_scout");
+  assert.ok(statSync(join(skill.resourceBase.path, "scripts", "skill_airlock.py")).isFile());
+  const tool = ctx.registeredTools.get("skill_airlock");
   assert.equal(tool.parameters.required[0], "command");
   assert.deepEqual(tool.parameters.properties.command.enum.includes("inspect"), true);
   assert.deepEqual(tool.parameters.properties.command.enum.includes("route"), true);
   assert.equal(tool.parameters.properties.min_downloads.minimum, DEFAULT_SETTINGS.minDownloads);
   assert.equal(tool.parameters.properties.min_endorsements.minimum, DEFAULT_SETTINGS.minStars);
-  const guidance = ctx.sections.get("skill-scout-routing").text;
+  const guidance = ctx.sections.get("skill-airlock-routing").text;
   const guidanceText = typeof guidance === "function" ? guidance({}) : guidance;
   assert.match(guidanceText, /installed skills already cover/);
   assert.match(guidanceText, /Skip skill discovery/);
@@ -137,7 +138,7 @@ test("apply registers runtime skill, native tool, and routing guidance", () => {
 
 test("frontmatter parsing produces clean runtime skill content", () => {
   const raw = readFileSync(join(ROOT, "skill", "SKILL.md"), "utf8");
-  assert.match(stripFrontmatter(raw).trimStart(), /^# Skill Scout/);
+  assert.match(stripFrontmatter(raw).trimStart(), /^# Skill Airlock/);
   assert.match(parseSkillDescription(raw), /^Use before tasks when an installed or marketplace skill could materially improve the result/);
   assert.equal(parseSkillDescription("no frontmatter"), "");
 });
@@ -345,10 +346,10 @@ test("result formatting preserves JSON, reports exit codes, and truncates large 
 test("registered native tool executes list end to end with isolated state", async () => {
   const ctx = makeFakeCtx();
   apply(ctx);
-  const tool = ctx.registeredTools.get("skill_scout");
-  const state = mkdtempSync(join(tmpdir(), "skill-scout-plugin-test-"));
-  const previous = process.env.SKILL_SCOUT_HOME;
-  process.env.SKILL_SCOUT_HOME = state;
+  const tool = ctx.registeredTools.get("skill_airlock");
+  const state = mkdtempSync(join(tmpdir(), "skill-airlock-plugin-test-"));
+  const previous = process.env.SKILL_AIRLOCK_HOME;
+  process.env.SKILL_AIRLOCK_HOME = state;
   try {
     const result = await tool.execute({ command: "list" }, { signal: new AbortController().signal });
     assert.equal(result.ok, true);
@@ -373,9 +374,9 @@ test("registered native tool executes list end to end with isolated state", asyn
     assert.equal(standardPlan.result.needs_skill, false);
     const ctx2 = makeFakeCtx();
     apply(ctx2, { ...DEFAULT_SETTINGS, exploratoryMode: true });
-    const guidance2 = ctx2.sections.get("skill-scout-routing").text;
+    const guidance2 = ctx2.sections.get("skill-airlock-routing").text;
     assert.match(typeof guidance2 === "function" ? guidance2({}) : guidance2, /Judgment mode is EXPLORATORY/);
-    const tool2 = ctx2.registeredTools.get("skill_scout");
+    const tool2 = ctx2.registeredTools.get("skill_airlock");
     const exploratoryPlan = await tool2.execute({ command: "route", task: "帮我做一个旅行计划" }, { signal: new AbortController().signal });
     assert.equal(exploratoryPlan.ok, true);
     assert.equal(exploratoryPlan.result.needs_skill, true);
@@ -385,8 +386,8 @@ test("registered native tool executes list end to end with isolated state", asyn
     const exploratorySimple = await tool2.execute({ command: "route", task: "1+1等于几" }, { signal: new AbortController().signal });
     assert.equal(exploratorySimple.result.needs_skill, false);
   } finally {
-    if (previous === undefined) delete process.env.SKILL_SCOUT_HOME;
-    else process.env.SKILL_SCOUT_HOME = previous;
+    if (previous === undefined) delete process.env.SKILL_AIRLOCK_HOME;
+    else process.env.SKILL_AIRLOCK_HOME = previous;
     rmSync(state, { recursive: true, force: true });
   }
 });
@@ -394,7 +395,7 @@ test("registered native tool executes list end to end with isolated state", asyn
 test("configured native tool uses configured schema and always reports version", async () => {
   const ctx = makeFakeCtx();
   apply(ctx, { minDownloads: 250, minStars: 5 });
-  const tool = ctx.registeredTools.get("skill_scout");
+  const tool = ctx.registeredTools.get("skill_airlock");
   assert.equal(tool.parameters.properties.min_downloads.minimum, 250);
   assert.equal(tool.parameters.properties.min_endorsements.minimum, 5);
   const result = await tool.execute({ command: "list" }, { signal: new AbortController().signal });
@@ -412,7 +413,7 @@ test("client module registers paired settings section and icon without side effe
   try {
     await import(`../client.js?test=${Date.now()}`);
     assert.ok(definition);
-    assert.equal(definition.id, "dsh-skill-scout");
+    assert.equal(definition.id, "dsh-skill-airlock");
     const fakeReact = { createElement: () => null };
     const plugin = definition.factory((id) => {
       if (id === "react") return fakeReact;
@@ -425,8 +426,14 @@ test("client module registers paired settings section and icon without side effe
       getSnapshot: () => ({ active: "zh-CN" }),
       subscribe: () => () => {},
     };
-    const fakeScope = { getSnapshot: () => ({ value: {}, writable: true }), subscribe: () => () => {}, set: async () => true };
-    const fakeForms = { get: (key) => (key === "skill-scout" ? fakeScope : undefined) };
+    // DSH's ConfigForms.get(entryId) always returns a controller, so the fake
+    // mirrors that contract: unserved namespaces answer with "unavailable".
+    const fakeScope = { getSnapshot: () => ({ status: "ready", value: {}, writable: true }), subscribe: () => () => {}, set: async () => true };
+    const unavailable = { getSnapshot: () => ({ status: "unavailable", value: undefined, writable: false }), subscribe: () => () => {}, set: async () => true };
+    const fakeForms = {
+      get: (key) => (key === "skill-airlock" ? fakeScope : unavailable),
+      describe: () => ({ getSnapshot: () => ({ status: "ready", view: { namespaces: [{ ns: "skill-airlock" }] } }), subscribe: () => () => {} }),
+    };
     const fakeConnection = { rpc: { call: async () => ({ ok: true, value: { turns: [] } }) } };
     const ctx = {
       connection: fakeConnection,
@@ -449,14 +456,44 @@ test("client module registers paired settings section and icon without side effe
       ["conversation.chat.turnTail", "main", "settings.section", "settings.section.icon", "sidebar.panellist"],
     );
     const section = registrations.find((item) => item.options.name === "settings.section");
-    assert.equal(section.options.id, "skill-scout");
+    assert.equal(section.options.id, "skill-airlock");
     assert.equal(section.options.order, 250);
-    assert.equal(section.options.label(), "技能侦察");
-    assert.equal(section.options.inject().scope, fakeScope);
+    assert.equal(section.options.label(), "技能气闸");
+    const injectedScope = section.options.inject().scope;
+    assert.deepEqual(injectedScope.getSnapshot(), fakeScope.getSnapshot());
+    let written = null;
+    const trackedScope = { ...fakeScope, set: async (field, value) => { written = [field, value]; return true; } };
+    const trackedForms = { ...fakeForms, get: (key) => (key === "skill-airlock" ? trackedScope : unavailable) };
+    const trackedRegs = [];
+    definition.factory((id) => (id === "react" ? fakeReact : (() => { throw new Error(id); })())).apply({
+      connection: fakeConnection,
+      get: (key) => (key === "locale" ? fakeLocale : key === "configForms" ? trackedForms : undefined),
+      slots: { inject: (_n, cb) => cb(), register(options, component) { trackedRegs.push({ options, component }); return () => {}; } },
+    });
+    const trackedScopeInjected = trackedRegs.find((item) => item.options.name === "settings.section").options.inject().scope;
+    await trackedScopeInjected.set("minStars", 30);
+    assert.deepEqual(written, ["minStars", 30]);
+    // The legacy config namespace is still found when the host serves that one.
+    const legacyOnly = { getSnapshot: () => ({ status: "ready", value: { minStars: 33 }, writable: true }), subscribe: () => () => {}, set: async () => true };
+    const legacyForms = {
+      get: (key) => (key === "skill-scout" ? legacyOnly : unavailable),
+      describe: () => ({ getSnapshot: () => ({ status: "ready", view: { namespaces: [{ ns: "skill-scout" }] } }), subscribe: () => () => {} }),
+    };
+    const legacyCtx = { ...ctx, get(key) { return key === "locale" ? fakeLocale : key === "configForms" ? legacyForms : undefined; } };
+    const legacyRegs = [];
+    const legacyPlugin = definition.factory((id) => (id === "react" ? fakeReact : (() => { throw new Error(id); })()));
+    legacyPlugin.apply({
+      connection: fakeConnection,
+      get: legacyCtx.get,
+      slots: { inject: (_n, cb) => cb(), register(options, component) { legacyRegs.push({ options, component }); return () => {}; } },
+    });
+    const legacyInjected = legacyRegs.find((item) => item.options.name === "settings.section").options.inject().scope;
+    assert.equal(legacyInjected.getSnapshot().value.minStars, 33);
+    assert.equal(legacyInjected.getSnapshot().status, "ready");
     assert.equal(typeof section.component, "function");
     assert.equal(typeof registrations.find((item) => item.options.name === "settings.section.icon").component, "function");
     const tail = registrations.find((item) => item.options.name === "conversation.chat.turnTail");
-    assert.equal(tail.options.id, "skill-scout/temporary-skills");
+    assert.equal(tail.options.id, "skill-airlock/temporary-skills");
     assert.equal(tail.options.order, 110);
     assert.equal(tail.options.label(), "临时技能");
     assert.equal(typeof tail.component, "function");
@@ -465,23 +502,23 @@ test("client module registers paired settings section and icon without side effe
     assert.equal(tailProps.connection, fakeConnection);
     assert.equal(tailProps.locale, fakeLocale);
     const workspace = registrations.find((item) => item.options.name === "main");
-    assert.equal(workspace.options.key, "skill-scout");
+    assert.equal(workspace.options.key, "skill-airlock");
     const sidebar = registrations.find((item) => item.options.name === "sidebar.panellist");
-    assert.equal(sidebar.options.id, "skill-scout");
-    assert.equal(sidebar.options.label(), "技能侦察");
+    assert.equal(sidebar.options.id, "skill-airlock");
+    assert.equal(sidebar.options.label(), "技能气闸");
   } finally {
     delete globalThis.window;
   }
 });
 
 test("temporary skill usage is grouped by session and turn, then marked cleaned", () => {
-  const state = mkdtempSync(join(tmpdir(), "skill-scout-activity-"));
-  const previous = process.env.SKILL_SCOUT_HOME;
-  process.env.SKILL_SCOUT_HOME = state;
+  const state = mkdtempSync(join(tmpdir(), "skill-airlock-activity-"));
+  const previous = process.env.SKILL_AIRLOCK_HOME;
+  process.env.SKILL_AIRLOCK_HOME = state;
   try {
     const events = [
-      { type: "tool/call", data: { turn: 7, name: "skill_scout" } },
-      { type: "tool/call", data: { turn: 8, name: "skill_scout" } },
+      { type: "tool/call", data: { turn: 7, name: "skill_airlock" } },
+      { type: "tool/call", data: { turn: 8, name: "skill_airlock" } },
     ];
     const exec = { agent: { id: "session-demo", session: { snapshotEvents: () => events } } };
     assert.equal(currentTurnForExec(exec), 8);
@@ -542,8 +579,8 @@ test("temporary skill usage is grouped by session and turn, then marked cleaned"
     assert.deepEqual(all.map((entry) => entry.turn), [8, 9]);
     assert.ok(all.flatMap((entry) => entry.skills).every((row) => row.status === "cleaned"));
   } finally {
-    if (previous === undefined) delete process.env.SKILL_SCOUT_HOME;
-    else process.env.SKILL_SCOUT_HOME = previous;
+    if (previous === undefined) delete process.env.SKILL_AIRLOCK_HOME;
+    else process.env.SKILL_AIRLOCK_HOME = previous;
     rmSync(state, { recursive: true, force: true });
   }
 });
@@ -626,7 +663,7 @@ test("turn-tail component renders RPC envelope rows for a closed turn", async ()
     assert.equal(rpcCalls.length, 1);
     assert.equal(rpcCalls[0].channel, TURN_SKILLS_CHANNEL);
     assert.deepEqual(rpcCalls[0].payload, { sessionId: "session-demo", turn: 26 });
-    assert.equal(tree.props["data-plugin"], "skill-scout");
+    assert.equal(tree.props["data-plugin"], "skill-airlock");
     const text = treeText(tree);
     assert.match(text, /临时技能/);
     assert.match(text, /markdown-converter/);
@@ -638,9 +675,9 @@ test("turn-tail component renders RPC envelope rows for a closed turn", async ()
 });
 
 test("turn activity handles hostile ids, write failures, and external CLI cleanup safely", () => {
-  const state = mkdtempSync(join(tmpdir(), "skill-scout-activity-hardening-"));
-  const previous = process.env.SKILL_SCOUT_HOME;
-  process.env.SKILL_SCOUT_HOME = state;
+  const state = mkdtempSync(join(tmpdir(), "skill-airlock-activity-hardening-"));
+  const previous = process.env.SKILL_AIRLOCK_HOME;
+  process.env.SKILL_AIRLOCK_HOME = state;
   try {
     for (const id of ["constructor", "__proto__", "toString", "session/../x", "", "x".repeat(201)]) {
       assert.deepEqual(readTurnSkills(id), []);
@@ -665,19 +702,19 @@ test("turn activity handles hostile ids, write failures, and external CLI cleanu
 
     const notADir = join(state, "not-a-dir");
     writeFileSync(notADir, "x");
-    process.env.SKILL_SCOUT_HOME = notADir;
+    process.env.SKILL_AIRLOCK_HOME = notADir;
     assert.equal(recordTurnSkillOutcome(exec, { command: "activate" }, ok({ ...activation, candidate_id: "cand-safe-002" })), false);
     assert.deepEqual(readTurnSkills("session-safe"), []);
   } finally {
-    if (previous === undefined) delete process.env.SKILL_SCOUT_HOME;
-    else process.env.SKILL_SCOUT_HOME = previous;
+    if (previous === undefined) delete process.env.SKILL_AIRLOCK_HOME;
+    else process.env.SKILL_AIRLOCK_HOME = previous;
     rmSync(state, { recursive: true, force: true });
   }
 });
 
 test("manifest, locales, icon, and bundled files are complete and self-contained", () => {
   const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
-  assert.equal(pkg.name, "dsh-skill-scout");
+  assert.equal(pkg.name, "dsh-skill-airlock");
   assert.equal(pkg.private, false);
   assert.equal(pkg.license, "MIT");
   assert.equal(pkg.type, "module");
@@ -701,18 +738,18 @@ test("manifest, locales, icon, and bundled files are complete and self-contained
   for (const forbidden of ["<script", "<style", "<text", "<foreignObject", "<image", " onload="]) {
     assert.equal(icon.includes(forbidden), false, `icon must not include ${forbidden}`);
   }
-  for (const rel of ["skill/SKILL.md", "skill/scripts/skill_scout.py", "skill/references/security-policy.md", "README.md"]) {
+  for (const rel of ["skill/SKILL.md", "skill/scripts/skill_airlock.py", "skill/references/security-policy.md", "README.md"]) {
     assert.ok(statSync(join(ROOT, rel)).isFile(), `missing ${rel}`);
   }
   const patch = readFileSync(join(ROOT, "cordis.patch.yml"), "utf8");
-  assert.match(patch, /id: skill-scout/);
-  assert.match(patch, /name: "dsh-skill-scout"/);
+  assert.match(patch, /id: skill-airlock/);
+  assert.match(patch, /name: "dsh-skill-airlock"/);
   const clientSource = readFileSync(join(ROOT, "client.js"), "utf8");
   assert.match(clientSource, new RegExp(`const PLUGIN_VERSION = "${PLUGIN_VERSION.replaceAll(".", "\\.")}"`));
   assert.match(clientSource, /settings\.section/);
   assert.match(clientSource, /settings\.section\.icon/);
   assert.match(clientSource, /conversation\.chat\.turnTail/);
-  assert.match(clientSource, /skill-scout\/temporary-skills/);
+  assert.match(clientSource, /skill-airlock\/temporary-skills/);
   assert.match(clientSource, /TURN_SKILLS_CHANNEL/);
   assert.match(clientSource, /prefers-reduced-motion/);
   assert.match(clientSource, /@keyframes dsc-hero-glow/);
@@ -748,14 +785,14 @@ test("manifest, locales, icon, and bundled files are complete and self-contained
 
 function withScoutState(fn) {
   return async () => {
-    const state = mkdtempSync(join(tmpdir(), "skill-scout-lifecycle-"));
-    const previous = process.env.SKILL_SCOUT_HOME;
-    process.env.SKILL_SCOUT_HOME = state;
+    const state = mkdtempSync(join(tmpdir(), "skill-airlock-lifecycle-"));
+    const previous = process.env.SKILL_AIRLOCK_HOME;
+    process.env.SKILL_AIRLOCK_HOME = state;
     try {
       await fn(state);
     } finally {
-      if (previous === undefined) delete process.env.SKILL_SCOUT_HOME;
-      else process.env.SKILL_SCOUT_HOME = previous;
+      if (previous === undefined) delete process.env.SKILL_AIRLOCK_HOME;
+      else process.env.SKILL_AIRLOCK_HOME = previous;
       rmSync(state, { recursive: true, force: true });
     }
   };
@@ -806,7 +843,7 @@ function okRun(value) {
 }
 
 function execFor(sessionId, turn) {
-  return { agent: { id: sessionId, session: { snapshotEvents: () => [{ type: "tool/call", data: { turn, name: "skill_scout" } }] } } };
+  return { agent: { id: sessionId, session: { snapshotEvents: () => [{ type: "tool/call", data: { turn, name: "skill_airlock" } }] } } };
 }
 
 test("long-stay activation requires opt-in, spans later turns, toggles safely, and exposes details", withScoutState(async (state) => {
@@ -1157,9 +1194,9 @@ test("untracked activations are registered instead of leaking silently", withSco
   stageQuarantine(state, fourth, at);
   const ctx = makeFakeCtx();
   apply(ctx);
-  const tool = ctx.registeredTools.get("skill_scout");
-  const previousPython = process.env.SKILL_SCOUT_PYTHON;
-  process.env.SKILL_SCOUT_PYTHON = join(state, "no-such-python-binary");
+  const tool = ctx.registeredTools.get("skill_airlock");
+  const previousPython = process.env.SKILL_AIRLOCK_PYTHON;
+  process.env.SKILL_AIRLOCK_PYTHON = join(state, "no-such-python-binary");
   try {
     const result = await tool.execute(
       {
@@ -1174,8 +1211,8 @@ test("untracked activations are registered instead of leaking silently", withSco
     assert.match(result.host_note, /未跟踪/);
     assert.equal(readTurnSkills(`untracked:${fourth}`)[0].skills[0].status, "active");
   } finally {
-    if (previousPython === undefined) delete process.env.SKILL_SCOUT_PYTHON;
-    else process.env.SKILL_SCOUT_PYTHON = previousPython;
+    if (previousPython === undefined) delete process.env.SKILL_AIRLOCK_PYTHON;
+    else process.env.SKILL_AIRLOCK_PYTHON = previousPython;
   }
   for (const effect of [...ctx.effects].reverse()) effect.dispose?.();
 }));
@@ -1443,11 +1480,11 @@ test("manual cleanup through the tool never deletes a copy another session still
 
   const ctx = makeFakeCtx();
   apply(ctx);
-  const tool = ctx.registeredTools.get("skill_scout");
-  const previousPython = process.env.SKILL_SCOUT_PYTHON;
+  const tool = ctx.registeredTools.get("skill_airlock");
+  const previousPython = process.env.SKILL_AIRLOCK_PYTHON;
   // Every helper call fails, so a synthetic "retained" result proves the helper
   // was never invoked for that candidate.
-  process.env.SKILL_SCOUT_PYTHON = join(state, "no-such-python-binary");
+  process.env.SKILL_AIRLOCK_PYTHON = join(state, "no-such-python-binary");
   const signal = new AbortController().signal;
   const activeIn = (sessionId) => readTurnSkills(sessionId)
     .flatMap((turn) => turn.skills)
@@ -1494,10 +1531,50 @@ test("manual cleanup through the tool never deletes a copy another session still
     assert.equal(corrupt.result.reason, "ledger-unavailable");
     assert.equal(existsSync(sharedDir), true);
   } finally {
-    if (previousPython === undefined) delete process.env.SKILL_SCOUT_PYTHON;
-    else process.env.SKILL_SCOUT_PYTHON = previousPython;
+    if (previousPython === undefined) delete process.env.SKILL_AIRLOCK_PYTHON;
+    else process.env.SKILL_AIRLOCK_PYTHON = previousPython;
     for (const effect of [...ctx.effects].reverse()) effect.dispose?.();
   }
+}));
+
+test("state directory keeps using a pre-1.8 legacy directory until the new one exists", () => {
+  const home = mkdtempSync(join(tmpdir(), "skill-airlock-home-"));
+  try {
+    const next = join(home, ".dsh", "skill-airlock");
+    const legacy = join(home, ".dsh", "skill-scout");
+    // Fresh install: new directory.
+    assert.equal(resolveActivityRoot({}, home), next);
+    // Upgrade with existing legacy data: keep using the legacy directory in place.
+    mkdirSync(legacy, { recursive: true });
+    assert.equal(resolveActivityRoot({}, home), legacy);
+    // Even if an empty new directory appears, real legacy data stays visible.
+    mkdirSync(next, { recursive: true });
+    writeFileSync(join(legacy, "turn-skills.json"), '{"version":2,"sessions":{}}');
+    assert.equal(resolveActivityRoot({}, home), legacy);
+    // A stray lock file in the new directory is not data (Python ignores it too).
+    writeFileSync(join(next, "turn-skills.json.lock"), "");
+    assert.equal(resolveActivityRoot({}, home), legacy);
+    // Once the new directory holds its own ledger, it wins.
+    writeFileSync(join(next, "turn-skills.json"), '{"version":2,"sessions":{}}');
+    assert.equal(resolveActivityRoot({}, home), next);
+    // Explicit overrides: new variable wins, legacy variable still honoured, ~ expands.
+    assert.equal(resolveActivityRoot({ SKILL_AIRLOCK_HOME: "C:/new-state", SKILL_SCOUT_HOME: "C:/old-state" }, home), resolve("C:/new-state"));
+    assert.equal(resolveActivityRoot({ SKILL_SCOUT_HOME: "C:/old-state" }, home), resolve("C:/old-state"));
+    assert.equal(resolveActivityRoot({ SKILL_AIRLOCK_HOME: "~/custom" }, home), join(home, "custom"));
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("an environment override never leaks across tests: new variable wins inside a shared state root", withScoutState(async (state) => {
+  const ctx = makeFakeCtx();
+  apply(ctx);
+  const tool = ctx.registeredTools.get("skill_airlock");
+  assert.equal(tool.name, "skill_airlock");
+  const result = await tool.execute({ command: "list" }, { signal: new AbortController().signal });
+  assert.equal(result.ok, true);
+  assert.match(result.plugin_version, /^1\.8\.0$/);
+  assert.deepEqual(result.result, []);
 }));
 
 test("ledger mutations take a cross-process lock and never block forever", withScoutState(async (state) => {

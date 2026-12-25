@@ -22,7 +22,7 @@ const types = {
   ".js": "text/javascript; charset=utf-8",
 };
 
-const port = Number(process.env.SKILL_SCOUT_HARNESS_PORT || 8776);
+const port = Number(process.env.SKILL_AIRLOCK_HARNESS_PORT || 8776);
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url || "/", "http://127.0.0.1");
@@ -41,5 +41,5 @@ const server = createServer(async (req, res) => {
   }
 });
 server.listen(port, "127.0.0.1", () => {
-  process.stdout.write(`Skill Scout UI harness ready on http://127.0.0.1:${port}/\n`);
+  process.stdout.write(`Skill Airlock UI harness ready on http://127.0.0.1:${port}/\n`);
 });

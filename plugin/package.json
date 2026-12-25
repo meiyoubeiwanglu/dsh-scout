@@ -1,23 +1,23 @@
 {
-  "name": "dsh-skill-scout",
-  "version": "1.7.5",
+  "name": "dsh-skill-airlock",
+  "version": "1.8.0",
   "private": false,
   "license": "MIT",
-  "description": "Skill Scout for DeepSeek Harness: value-first skill routing with an opt-in exploratory mode that broadens only the search trigger, installed-first discovery, audited marketplace quarantine, temporary or opt-in long-stay use with risk confirmation, post-task retention, verified lifecycle cleanup and folder-style workspace/session local activation history.",
+  "description": "Skill Airlock for DeepSeek Harness: value-first skill routing with an opt-in exploratory mode that broadens only the search trigger, installed-first discovery, audited marketplace quarantine, temporary or opt-in long-stay use with risk confirmation, post-task retention, verified lifecycle cleanup and folder-style workspace/session local activation history.",
   "keywords": [
     "deepseek-harness",
     "dsh-plugin",
-    "skill-scout",
+    "skill-airlock",
     "skills",
     "marketplace"
   ],
-  "homepage": "https://github.com/meiyoubeiwanglu/dsh-scout#readme",
+  "homepage": "https://github.com/meiyoubeiwanglu/dsh-skill-airlock#readme",
   "bugs": {
-    "url": "https://github.com/meiyoubeiwanglu/dsh-scout/issues"
+    "url": "https://github.com/meiyoubeiwanglu/dsh-skill-airlock/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/meiyoubeiwanglu/dsh-scout.git",
+    "url": "git+https://github.com/meiyoubeiwanglu/dsh-skill-airlock.git",
     "directory": "plugin"
   },
   "publishConfig": {

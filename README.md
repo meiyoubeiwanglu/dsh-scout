@@ -1,11 +1,11 @@
 <div align="center">
-  <img src="plugin/icon.svg" width="76" height="76" alt="Skill Scout">
-  <h1>Skill Scout</h1>
+  <img src="plugin/icon.svg" width="76" height="76" alt="Skill Airlock">
+  <h1>Skill Airlock</h1>
   <p><strong>让 DeepSeek Harness 按需借力公开技能市场，又不把不可信代码装进你的环境。</strong></p>
   <p>
-    <a href="https://www.npmjs.com/package/dsh-skill-scout"><img src="https://img.shields.io/npm/v/dsh-skill-scout.svg?style=flat-square&label=npm" alt="npm 版本"></a>
-    <a href="https://www.npmjs.com/package/dsh-skill-scout"><img src="https://img.shields.io/npm/dm/dsh-skill-scout.svg?style=flat-square&label=downloads" alt="npm 下载量"></a>
-    <a href="https://github.com/meiyoubeiwanglu/dsh-skill-scout/releases"><img src="https://img.shields.io/github/v/release/meiyoubeiwanglu/dsh-skill-scout.svg?style=flat-square&label=release" alt="GitHub Release"></a>
+    <a href="https://www.npmjs.com/package/dsh-skill-airlock"><img src="https://img.shields.io/npm/v/dsh-skill-airlock.svg?style=flat-square&label=npm" alt="npm 版本"></a>
+    <a href="https://www.npmjs.com/package/dsh-skill-airlock"><img src="https://img.shields.io/npm/dm/dsh-skill-airlock.svg?style=flat-square&label=downloads" alt="npm 下载量"></a>
+    <a href="https://github.com/meiyoubeiwanglu/dsh-skill-airlock/releases"><img src="https://img.shields.io/github/v/release/meiyoubeiwanglu/dsh-skill-airlock.svg?style=flat-square&label=release" alt="GitHub Release"></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-35628c.svg?style=flat-square" alt="MIT License"></a>
   </p>
   <p>
@@ -13,13 +13,13 @@
     <a href="#功能一览">功能</a> ·
     <a href="#设置项">设置</a> ·
     <a href="#安全边界">安全边界</a> ·
-    <a href="https://github.com/meiyoubeiwanglu/dsh-skill-scout/releases">更新日志</a>
+    <a href="https://github.com/meiyoubeiwanglu/dsh-skill-airlock/releases">更新日志</a>
   </p>
 </div>
 
 ---
 
-Skill Scout 是 DeepSeek Harness（DSH）的插件 + 随包技能。它先判断「加一个技能能不能让结果更好」，再查已装技能、检索公开技能市场（ClawHub / skills.sh / SkillPie），只把**通过口碑门槛、独立静态审计与逐文件人工复核**的候选放进隔离区临时使用——不安装、不注册、不自动执行下载的代码。
+Skill Airlock（技能气闸）是 DeepSeek Harness（DSH）的插件 + 随包技能：外部技能先进隔离舱，审计与复核通过才开闸，用完排空。它先判断「加一个技能能不能让结果更好」，再查已装技能、检索公开技能市场（ClawHub / skills.sh / SkillPie），只把**通过口碑门槛、独立静态审计与逐文件人工复核**的候选放进隔离区临时使用——不安装、不注册、不自动执行下载的代码。
 
 <table>
 <tr>
@@ -42,7 +42,7 @@ Skill Scout 是 DeepSeek Harness（DSH）的插件 + 随包技能。它先判断
 </tr>
 </table>
 
-设置页与侧边栏「技能侦察」共用同一套设置：推荐门槛、探索模式、长驻留开关、保留时间，以及按「工作区 → 会话 → 技能记录」逐级浏览的调用历史。主要标题的说明收在信息图标里，悬停或聚焦才展开。
+设置页与侧边栏「技能气闸」共用同一套设置：推荐门槛、探索模式、长驻留开关、保留时间，以及按「工作区 → 会话 → 技能记录」逐级浏览的调用历史。主要标题的说明收在信息图标里，悬停或聚焦才展开。
 
 ## 工作方式
 
@@ -84,11 +84,29 @@ flowchart LR
 **要求**：DeepSeek Harness（桌面或 Web profile）、Python 3（仅标准库）。
 
 1. **安装**（任选其一）
-   - 插件管理器直接安装 npm 包名：`dsh-skill-scout`
-   - 从 [GitHub Releases](https://github.com/meiyoubeiwanglu/dsh-skill-scout/releases) 下载 `.tgz` / `.zip` 后安装固定版本
+   - 插件管理器直接安装 npm 包名：`dsh-skill-airlock`（旧包 `dsh-skill-scout` 停止更新，先移除旧包再安装）
+   - 从 [GitHub Releases](https://github.com/meiyoubeiwanglu/dsh-skill-airlock/releases) 下载 `.tgz` / `.zip` 后安装固定版本
    - 本地开发：把 `plugin/` 目录加入插件管理器
-2. **按需调整**：打开 **设置 → 技能侦察**，可改推荐门槛、探索模式、长驻留与保留时间（默认值即推荐值）。
-3. **直接提需求**：代理会自行判断是否需要技能。也可以点名，例如「用 skill-scout 找一个做 PPT 的技能」。
+2. **按需调整**：打开 **设置 → 技能气闸**，可改推荐门槛、探索模式、长驻留与保留时间（默认值即推荐值）。
+3. **直接提需求**：代理会自行判断是否需要技能。也可以点名，例如「用 skill-airlock 找一个做 PPT 的技能」。
+
+## 从 Skill Scout 升级（1.8.0）
+
+自 1.8.0 起，项目由 **Skill Scout** 更名为 **Skill Airlock**：
+
+| 项目 | 旧名称（≤ 1.7.5） | 新名称（≥ 1.8.0） |
+| --- | --- | --- |
+| npm 包 | `dsh-skill-scout` | `dsh-skill-airlock` |
+| 原生工具 | `skill_scout` | `skill_airlock` |
+| 运行时技能 | `skill-scout` | `skill-airlock` |
+| 设置入口 | 设置 → 技能侦察 | 设置 → 技能气闸 |
+| 本机数据目录 | `~/.dsh/skill-scout` | `~/.dsh/skill-airlock`（旧目录仍有数据且新目录没有数据时继续沿用旧目录） |
+| 环境变量 | `SKILL_SCOUT_*` | `SKILL_AIRLOCK_*`（旧变量仍可识别） |
+
+- 卸载旧包并安装新包；旧包不再发布更新。
+- 已有的隔离区与调用记录会继续使用，不会被迁移删除或丢失；想迁到新目录，在 DSH 未运行时把旧目录内容移入 `~/.dsh/skill-airlock` 即可。
+- 模型调用名改为 `skill_airlock`；如果旧提示词或自定义预设里点名了 `skill-scout`，请改为 `skill-airlock`。
+- 旧包留下的自定义门槛、探索模式与长驻留开关保存在旧的 `skill-scout` 配置行里，不会自动迁移到新的 `skill-airlock` 行（新行使用默认值）；升级后请在 **设置 → 技能气闸** 中核对并按需重新设置。调用历史与隔离候选不受配置行变化影响。
 
 ## 设置项
 
@@ -105,7 +123,7 @@ flowchart LR
 
 | 会做 | 不会做 |
 | --- | --- |
-| 只把候选暂存到 `~/.dsh/skill-scout/quarantine` | 不写入任何技能目录、不注册、不安装 |
+| 只把候选暂存到 `~/.dsh/skill-airlock/quarantine`（沿用旧数据目录时为其内的 `quarantine`） | 不写入任何技能目录、不注册、不安装 |
 | 校验文件哈希、拒绝路径穿越与符号链接、限制体积与文件数 | 不执行下载的代码，不自动运行候选脚本 |
 | 用独立静态审计 + 代理逐文件复核作为激活门 | 不把「扫描无发现」当作安全证明 |
 | 只标记并清理本会话的记录与副本 | 不删除其他会话仍在使用的副本 |
@@ -118,8 +136,8 @@ flowchart LR
 
 | 路径 | 内容 |
 | --- | --- |
-| `~/.dsh/skill-scout/quarantine/<candidate-id>/` | 隔离区候选（`report.json`、`activation.json`、`skill/`） |
-| `~/.dsh/skill-scout/turn-skills.json` | 本机临时技能调用记录（最多 200 条） |
+| `~/.dsh/skill-airlock/quarantine/<candidate-id>/` | 隔离区候选（`report.json`、`activation.json`、`skill/`） |
+| `~/.dsh/skill-airlock/turn-skills.json` | 本机临时技能调用记录（最多 200 条） |
 | `plugin/` | DSH 插件：宿主、生命周期、设置界面与内置技能副本 |
 | `skill/` | 随包技能源码：`SKILL.md`、Python 工具、安全策略与测试 |
 | `dist/` | 历次发布包（npm tarball 与离线压缩包） |
@@ -154,5 +172,5 @@ cd ../skill && python -m unittest discover -s tests   # 技能与审计工具测
 ---
 
 <div align="center">
-  <sub>MIT License · <a href="https://github.com/meiyoubeiwanglu/dsh-skill-scout/releases">Releases</a> · <a href="https://www.npmjs.com/package/dsh-skill-scout">npm</a> · <a href="https://github.com/meiyoubeiwanglu/dsh-skill-scout/issues">Issues</a></sub>
+  <sub>MIT License · <a href="https://github.com/meiyoubeiwanglu/dsh-skill-airlock/releases">Releases</a> · <a href="https://www.npmjs.com/package/dsh-skill-airlock">npm</a> · <a href="https://github.com/meiyoubeiwanglu/dsh-skill-airlock/issues">Issues</a></sub>
 </div>

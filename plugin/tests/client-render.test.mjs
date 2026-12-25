@@ -13,7 +13,7 @@ import { after, afterEach, before, beforeEach, test } from "node:test";
 // restored in `after()`.
 // ===========================================================================
 
-const TURN_SKILLS_CHANNEL = "/dsh-skill-scout-turn-skills";
+const TURN_SKILLS_CHANNEL = "/dsh-skill-airlock-turn-skills";
 const TEXT_TYPE = Symbol("text");
 const FRAGMENT = Symbol("Fragment");
 

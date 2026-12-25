@@ -1,6 +1,6 @@
-# Skill Scout 证据与安全边界
+# Skill Airlock 证据与安全边界
 
-本文件说明 `scripts/skill_scout.py` 的判定依据、数据来源和无法保证的部分，供代理在被质疑或需要解释门槛时查阅。
+本文件说明 `scripts/skill_airlock.py` 的判定依据、数据来源和无法保证的部分，供代理在被质疑或需要解释门槛时查阅。
 
 ## 市场数据从哪里来
 
@@ -11,7 +11,7 @@
 | SkillPie | 搜索、免费技能详情与下载 | `skillpie.cn/api/skills`、`/api/skills/by-normalized-name/<name>` | 技能级 `downloadCount`、`likeCount`、`isFree`；付费技能拒绝自动获取 |
 | GitHub | 为 skills.sh 线索解析仓库/技能路径、下载固定提交、提供仓库级旁证 | `api.github.com/repos/...`、`codeload.github.com/.../zip/<sha>` | `stars`/`forks` 只算**仓库级**旁证，不计入技能级评价门槛 |
 
-推荐默认门槛：`downloads`（或安装量）≥ 1000；技能级 `stars`/`likes` ≥ 20。用户可在 **设置 → 技能侦察（Skill Scout）** 调整这两项（下载量 100–10,000,000，星标/点赞 0–1,000,000）；设置页与工具结果始终显示插件版本号。保存后插件重新载入并把当前门槛传给工具。单次工具调用/命令行参数 `--min-downloads`、`--min-endorsements` 仍被程序限制为只能**提高**当前配置门槛，代理不能为了把某个候选送过闸而调低；调低门槛只能由用户在设置界面完成。脚本侧对下载量强制绝对下限 **100**：环境变量 `SKILL_SCOUT_MIN_DOWNLOADS` 低于 100（含 0）会被忽略并回退默认值，显式 `--min-downloads` 低于 100 直接报错；星标/点赞仍允许 0（表示只按下载量判断）。ClawHub 的 `stars` 缺失时回退读取 `rating`。
+推荐默认门槛：`downloads`（或安装量）≥ 1000；技能级 `stars`/`likes` ≥ 20。用户可在 **设置 → 技能气闸（Skill Airlock）** 调整这两项（下载量 100–10,000,000，星标/点赞 0–1,000,000）；设置页与工具结果始终显示插件版本号。保存后插件重新载入并把当前门槛传给工具。单次工具调用/命令行参数 `--min-downloads`、`--min-endorsements` 仍被程序限制为只能**提高**当前配置门槛，代理不能为了把某个候选送过闸而调低；调低门槛只能由用户在设置界面完成。脚本侧对下载量强制绝对下限 **100**：环境变量 `SKILL_AIRLOCK_MIN_DOWNLOADS` 低于 100（含 0）会被忽略并回退默认值，显式 `--min-downloads` 低于 100 直接报错；星标/点赞仍允许 0（表示只按下载量判断）。ClawHub 的 `stars` 缺失时回退读取 `rating`。
 
 所有 HTTP 请求都固定主机白名单（ClawHub、skills.sh、GitHub API、codeload、SkillPie 各自的域名集合），并使用自定义重定向处理器在**每一跳发请求前**校验协议必须为 `https` 且主机在白名单内；白名单外的重定向在发出请求前即被拒绝。
 
@@ -21,7 +21,7 @@
 
 - `route` 是**纯本地**规则匹配，不访问网络、不保存原始任务文本；它只回传类别、通用关键词、规范化后的检索词、判定模式（`routing_mode`：`standard` / `exploratory`）和理由。核心原则是收益判断：加入合适技能能让任务结果更好就检索，没有实际帮助就不添加；`needs_skill=true` 只表示值得检查，不等于必须激活。
 - **标准模式（默认）**：明显的交付型任务（PPT/`ptt` 误拼、Word/PDF、Excel、数据分析、编程、游戏、大范围文件处理，以及 UI/视觉设计、图像、视频、音频/音乐、写作文案、营销/SEO、研究、教育、金融、法律、自动化、数据库、记忆/上下文、Git 等）返回 `needs_skill=true` 与建议检索词；明确涉及真实对象/动作的“如何/怎么…”问题（如“如何写PPT”）以及提到具体对象并直接求助的任务（如“帮我看看这份PPT”）也会进入检索。问候、基础问答、定义/辨析、简单计算、普通网页查询与推荐清单仍返回 `needs_skill=false`。
-- **探索模式（需用户在设置中开启，或 CLI 显式 `--exploratory-mode` / 环境变量 `SKILL_SCOUT_EXPLORATORY_MODE=1`）**：较大幅度放宽“是否开始检索”的触发。除标准命中外，部分领域匹配（只匹配技能对象或只匹配动作）与带具体动作的通用任务（计划/项目管理、学习、翻译、写作沟通、创意决策、总结整理、通用效率）也会在满足最低信号时返回 `needs_skill=true`，并附 `general_hint` 与通用检索词。问候、简单计算、基础定义、纯单步网页查询、简单推荐清单以及过短请求没有实际收益，仍返回 `needs_skill=false`。探索模式只影响路由触发，**不会**降低推荐下载量/星标门槛，也不会跳过隔离、独立静态审计、逐文件人工复核或激活门；检索后没有明显增益时不得强行添加技能。
+- **探索模式（需用户在设置中开启，或 CLI 显式 `--exploratory-mode` / 环境变量 `SKILL_AIRLOCK_EXPLORATORY_MODE=1`）**：较大幅度放宽“是否开始检索”的触发。除标准命中外，部分领域匹配（只匹配技能对象或只匹配动作）与带具体动作的通用任务（计划/项目管理、学习、翻译、写作沟通、创意决策、总结整理、通用效率）也会在满足最低信号时返回 `needs_skill=true`，并附 `general_hint` 与通用检索词。问候、简单计算、基础定义、纯单步网页查询、简单推荐清单以及过短请求没有实际收益，仍返回 `needs_skill=false`。探索模式只影响路由触发，**不会**降低推荐下载量/星标门槛，也不会跳过隔离、独立静态审计、逐文件人工复核或激活门；检索后没有明显增益时不得强行添加技能。
 - **交付意图优先于“推荐类”跳过**：文本命中交付/转换意图（做成、转成、整理成、汇总成、写成、翻译成、剪辑成等转换动词带宾语，或生成/制作/导出/绘制带明确数量或具体交付物）时，即使以“推荐/盘点/比较/有哪些”开头也不会被跳过，例如“比较三种方案并做成PPT”“盘点今年做过的所有PPT并整理成一份汇报”都会进入检索；纯粹的推荐清单与“推荐…的软件/工具/教程”（“推荐一个做PPT的软件”“推荐一个制作PPT的软件”“推荐几款AI生成图片工具”）仍跳过。
 - **简单计算判定收紧**：必须是“数字 运算符 数字”结构或中文“数字 加/减/乘/除以 数字”；日期（`2026-12-25`）、IP（`192.168.1.1`）与纯版本号（`1.2.3`）不再被误判为计算。
 - 输入超过 20000 字符时 `route` 输出 `truncated: true`（只扫描前 20000 字符）。
@@ -30,7 +30,7 @@
 
 ## 隔离与完整性
 
-- 下载只写入 `~/.dsh/skill-scout/quarantine/<candidate-id>/skill/`（可用环境变量 `SKILL_SCOUT_HOME` 重定向），绝不会写入 `~/.dsh/skills`、`~/.agents/skills`、`~/.claude/skills` 等技能根目录。
+- 自 1.6.0 起数据目录默认为 `~/.dsh/skill-airlock`；若新目录不存在或其中没有数据，而旧的 `~/.dsh/skill-scout` 仍有调用记录或隔离候选，则继续使用旧目录（可用环境变量 `SKILL_AIRLOCK_HOME` 重定向，旧变量 `SKILL_SCOUT_HOME` 仍被识别）。下载只写入该数据目录下的 `quarantine/<candidate-id>/skill/`，绝不会写入 `~/.dsh/skills`、`~/.agents/skills`、`~/.claude/skills` 等技能根目录。
 - 解包前先校验整个 ZIP：拒绝路径穿越、绝对路径/盘符、UNC、NTFS 保留设备名、符号链接/特殊文件、加密成员、重复（大小写不敏感）路径，以及超过 800 文件、25 MB 解压总量、8 MB 单文件或 50 MB 压缩包的归档；只保留单个共同外层目录下的内容。
 - 解包后逐文件计算 SHA-256，ClawHub 额外与被下载版本声明的文件哈希比对，不一致记为 `integrity-mismatch`（high）。任何暂存文件在 `inspect` 后被改动，`activate` 都会因清单不一致拒绝。
 - 发布方哈希比对会先对期望路径做与解包一致的归一（原路径 → 去掉单一外层目录 → 去掉 `include_subpath` 前缀 → 唯一后缀匹配），避免因外层目录剥离产生假 `integrity-mismatch`；`integrity.status` 成功值为 `ok`，`files_checked` 为实际比对数。
@@ -38,7 +38,7 @@
 - 暂存（`inspect`）与激活路径与 `cleanup` 一样拒绝符号链接化的隔离根与候选目录。
 - `cleanup <id>` 只删除隔离区该候选目录；`cleanup --all` 只清空隔离区，绝不遍历或删除已安装技能。两者都拒绝符号链接化的隔离根与候选目录。存在活跃临时激活（`activation.json.status == "active_temp"`，或该文件存在但无法读取/解析——保守视为仍在使用）时：单候选必须显式 `--force`；`--all` 必须显式 `--skip-active`（保留活跃候选，输出 `skipped_active`）或 `--force`（全部删除）。`--all` 另接受 `--retain`（JSON 数组）：宿主把它仍引用的候选 id 传下来，这些 id 即使缺少 `activation.json` 也会被保留，除非 `--force`。
 - 隔离区目录以 `0o700` 创建，报告/激活 JSON 尽力设为 `0o600`（Windows 下无实际效果）。
-- 损坏或恶意归档在读取条目阶段抛出的 `BadZipFile`/`RuntimeError`/`NotImplementedError`/`OSError`/`EOFError` 统一转为 `ArchiveRejected`；未预期的内部错误由 `main` 兜底为结构化 `{"error": "internal-error", ...}`（退出码 5，`GateError`=3、`ScoutError`=4 不变）。
+- 损坏或恶意归档在读取条目阶段抛出的 `BadZipFile`/`RuntimeError`/`NotImplementedError`/`OSError`/`EOFError` 统一转为 `ArchiveRejected`；未预期的内部错误由 `main` 兜底为结构化 `{"error": "internal-error", ...}`（退出码 5，`GateError`=3、`AirlockError`=4 不变）。
 - DSH 插件中，单次临时技能在任务结束后默认保留约 5 分钟（可调 1–60 分钟）供用户改为长驻留；只有会话空闲超时、用户明确要求或插件记录的活跃引用全部解除后，宿主才回收隔离副本。会话删除事件只清理该会话的记录并保留其他会话仍有活跃引用的副本；未知/身份不匹配/删除失败的目录不自动删除。应用启动不扫描清理。
 - DSH 插件中，手动 `cleanup` 只标记并清理**调用会话**的行与副本：其他会话仍有活跃引用时保留隔离副本，并在工具结果的 `host_note` 中说明；`all: true` 会先逐个删除本会话独占的候选，再执行一次 `cleanup --all --skip-active` 清理非活跃目录与孤儿目录。激活成功但本会话记账失败（会话 id 非法、回合号缺失、输出不可解析、子进程超时/中止）时，宿主把该副本登记为 `untracked:<candidate-id>` 的未跟踪激活，使其仍可被保留时间回收，并在结果里给出 `host_note`。
 

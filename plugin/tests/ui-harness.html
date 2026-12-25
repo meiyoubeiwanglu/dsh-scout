@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Skill Scout Settings Harness</title>
+  <title>Skill Airlock Settings Harness</title>
   <style>
     :root {
       --dsw-alias-bg-base: transparent;
@@ -72,7 +72,7 @@
     const registrations = [];
     const ctx = {
       get(name) {
-        if (name === "configForms") return { get(key) { return key === "skill-scout" ? scope : undefined; } };
+        if (name === "configForms") return { get(key) { return key === "skill-airlock" ? scope : undefined; } };
         if (name === "locale") return locale;
         return undefined;
       },
