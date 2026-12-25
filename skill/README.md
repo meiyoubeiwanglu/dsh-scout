@@ -12,6 +12,7 @@
 | 同名外部项目 [OoneBreath/skill-airlock](https://github.com/OoneBreath/skill-airlock)（与本项目的 Skill Airlock 无关，仅名称相同） | 思路最接近：本地索引、quarantine、静态审计、once/temp/keep、哈希与复核 | 只搜索自己配置并镜像的目录，不是带下载量/评价门槛的市场检索；默认要求用户看过报告并同意；Windows 无脚本执行沙箱；0.6.0 alpha，GitHub 0 stars |
 | [skillx](https://github.com/skillx-run/skillx) | 可免安装运行技能，有静态扫描 | 是外部 Rust CLI（不是 DSH 原生技能工作流）；由用户显式执行 `skillx run`，没有市场口碑阈值与人工逐行复核；GitHub 3 stars（调研时） |
 | [skill-security-audit](https://github.com/smartchainark/skill-security-audit) | 恶意模式扫描 | 只审计，不负责找技能、看口碑或临时试用 |
+| [Vibe-Skills](https://github.com/foryourhealth111-pixel/Vibe-Skills)（Apache-2.0） | 本地技能索引与任务路由、把技能分配到工作单元、执行证据与交付验收；强调“路由候选只是建议、绑定不等于已使用” | 是大型工作流编排器（任务卡 → 计划 → 执行 → 验证 → 证明），不是市场技能的安全试用闸门，也没有面向 DSH 的专用适配器；其“候选评分不替代 Agent 选择、激活/绑定不等于实际使用”的设计值得借鉴，本项目仅借鉴这些设计理念，不复制其代码或工作流 |
 
 完整结论、字段与限制见已安装技能的参考文档；关键点：**没有“绝对无风险”的静态证明**，本工具做的是有据可查的声音门槛、隔离、独立静态筛查、代理人工复核与可撤回的临时使用。
 
@@ -143,9 +144,18 @@ python -m unittest discover -s tests -v
 - 数据目录优先 `~/.dsh/skill-airlock`；若只有旧的 `~/.dsh/skill-scout`，或新目录没有数据而旧目录仍有调用记录/隔离候选，则继续使用旧目录。环境变量新名字 `SKILL_AIRLOCK_*` 优先，旧 `SKILL_SCOUT_*` 仍可识别。
 - 路由结论值 `decision: "scout"` 保持不变，避免破坏既有消费方。
 
+### 1.7.0 已装技能能力卡与路由证据
+
+- `scan-installed` 不再只返回名称和描述：每次调用直接读取 `SKILL.md` 快照（最多 1 MiB，不保留可能过期的索引缓存），从 `whenToUse` frontmatter 与正文标题提取 `when_to_use`、`not_for`、`deliverables`、`explicit_only` 与 `content_sha256`，并给出 `matched_tokens`、`matched_in`、`not_for_hits`、`relevance`。这些是紧凑的路由证据，不代替完整 `SKILL.md`，也不会执行技能内容；`whenToUse`/`explicit_only` 的识别是启发式，可能漏判或误判。
+- 查询与元数据共用确定性分词：支持英文 NFKD/去重音、单复数归一（`presentations → presentation`、`café → cafe`）、连字符/点号拆分、长度 ≥ 4 或特例 `ppt` / `doc` / `xls` 的 ASCII 前缀匹配（`ppt → pptx`、`doc → docx`）以及中文二元词；过滤常见中英文任务停用词，降低误匹配。
+- 同名技能跨根目录时按 DSH 文件系统优先级 **project > user**（`project/.dsh`、`project/.agents`、legacy project 根，再到 `~/.dsh`、`~/.agents` 与其余用户根）首个生效，不重复推荐；显式调用限制（`explicit_only`，提示而非宿主强制闸门）与禁配边界（`not_for`）作为标记返回，供代理判断。字段命中权重为名称 3、适用场景 2、描述/交付物 1，`not_for` 命中每次扣 1.5；无有效查询词的输入（如单个字母、纯标点）返回空，不当作“列出全部”。
+- `SKILL.md` 增加“按交付物分配技能”的轻量步骤：多交付物任务拆成 2–6 个可检查单元，为每个单元选真正匹配的技能，没有合适技能的单元如实用通用能力完成；复用 DSH 已有计划，不新建第二套审批流程。汇报必须区分“发现候选 / 临时激活 / 实际读取并采用 / 交付物已验证”，`activate` 成功不等于已经使用或任务成功。
+- 该版本的磁盘扫描由 CLI 与插件工具共用；插件运行时会通过 `SKILL_AIRLOCK_PROJECT_CWD` 传入当前会话的工作目录，使 `scan-installed` 的项目根与会话工作区一致。插件工具还会合并 DSH 当前会话技能目录，区分 `registry-summary` / `registry+disk-card` / `disk-scan` 证据级别，回填磁盘的 `explicit_only` 并集、`truncated`、内容哈希与边界，最多 20 条并为磁盘独有候选保留最多 4 个名额；`route` 仅返回注册表摘要候选且不含本机绝对路径，详见插件 1.9.0 说明。
+
 ## 已知限制
 
 - 静态规则是启发式的，不能证明无病毒、无逻辑后门或未来更新安全；人工复核是必要环节，而 `--notes` 是程序性记录，不是密码学证明。
 - 市场数字由市场自报，工具不核实每个评价者身份，也不保证能识别刷量。
 - 大仓库 / GitHub 截断树 / 需登录或付费的 SkillPie 技能会明确报告缺口，不会绕过限制或读取登录凭据。
 - 让代理在每个任务前“自行想起”本技能依赖 DSH 的 available_skills 发现与代理遵循技能说明；如果需要一个无论模型是否加载技能都强制触发的系统级钩子，那是 DSH 插件/hook 能力，不是 SKILL.md 本身能保证的。
+- 已装技能匹配是本地词法启发式（中英文分词、字段权重、轻量前缀/单复数归一），不理解语义，也可能受同名遮蔽与宿主不一致的根目录规则影响；匹配分只用于排序。`explicit_only` 仅扫描有限文本标记，不是强制执行；代理必须自行遵守，并用 `skill` 工具读取完整 `SKILL.md` 后再使用。`whenToUse` frontmatter 与正文标题都无法覆盖的语义、跨语言同义词和领域隐含边界可能漏判。

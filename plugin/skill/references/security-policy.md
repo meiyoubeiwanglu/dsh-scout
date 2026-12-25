@@ -28,6 +28,16 @@
 - `search` 会把 `ptt` 自动规范为 `ppt`，支持中英文同义词/上位词扩展。路由是启发式，边界表达可能误判，代理需结合用户明确意图判断；探索模式也可能返回 `confidence=medium` 的通用建议，代理需要自行判断相关性。
 - 搜索结果为市场条目附加 `recommendation` 分数：合格候选中按下载/安装量（45%）、技能级 stars/likes（35%）、查询覆盖（20%）加权；不合格候选始终排在合格候选之后。`stars`/`likes` 数量只是“受欢迎/被点赞”的公开代理，不等于平均评分，也不代表独立质量或安全结论；仍需逐项检查描述、门槛、审计与代码。
 
+## 已装技能发现与证据
+
+- **宿主会话目录（权威）**：DSH 插件在 `route`（仅 `needs_skill=true`）与 `scan-installed` 中调用 `ctx.get("skills").list(lookup)`，`lookup` 与 DSH 内置 `skill` 工具一致（`scope=exec.agent`；`workingDirectory.host(session)` 有值时传 `cwd/host`，否则用 `ensure(agent, signal)`；可选 `toolExecHosts.allowHostSwitch === false` 时过滤当前执行主机不可加载的资源）。这是只读列表，不调用 `skills.get`、不加载完整技能正文、不执行技能、不修改技能目录。自身运行时技能 `skill-airlock` 与 `modelInvocable=false` 的条目不作为候选。
+- **`route.installed_matches`**：最多 5 条，候选必须命中至少一个任务词；路由给出的 `keywords` / `suggested_queries` 只作为低权重（0.2）补充，不能单独让泛技能进入结果；最佳匹配存在时低于其 relevance 30% 的弱候选会被过滤。条目只含注册表摘要可提供的字段（`name`、`description`、`when_to_use` 若宿主的 `whenToUse` 有值、`source`、`provider`、`invocation` 等），不返回本机绝对路径，`evidence_level: registry-summary`，`not_for`/`deliverables`/`content_sha256` 总是空或缺失——不要把这些空值理解成“已核实无禁配边界”。任务分类与匹配在本地完成；返回的技能元数据作为工具结果进入模型上下文，不是发送给市场 API。
+- **`scan-installed`（独立 CLI）**：无网络请求；每次直接读取磁盘 `SKILL.md` 快照（每次最多读 1 MiB；超出时 `truncated: true` 且哈希只覆盖读取到的前缀），不保留可能过期的索引缓存。根目录默认按 DSH 文件系统优先级排列：`<project_cwd>/.dsh/skills`（project-dsh）→ `<project_cwd>/.agents/skills`（project-agents）→ `<project_cwd>/.claude/skills`（legacy project）→ `~/.dsh/skills`（user-dsh）→ `~/.agents/skills`（user-agents）→ `~/.claude/skills` → `~/.codebuddy/skills` → `~/.qoder-cn/skills`；`project_cwd` 在插件调用时由当前会话工作目录经 `SKILL_AIRLOCK_PROJECT_CWD` 传入，独立 CLI 默认自身当前目录。可用 `SKILL_AIRLOCK_SKILL_ROOTS`（旧 `SKILL_SCOUT_SKILL_ROOTS`）覆盖为显式顺序。同名技能取声明顺序首个生效，后一个副本不参与评分或推荐。
+- **能力卡字段**：`description`（≤420 字符）；`when_to_use` 来自 `whenToUse` / `when_to_use` / `when-to-use` frontmatter 及正文 `When to use` / `When this skill applies` / `Use cases` / `适用场景` / `何时使用` 等标题下的列表项；`not_for` 来自 `Routing boundary` / `Not for` / `When not to use` / `Do not use` / `不适用` / `何时不使用` / `适用边界` 等标题或 "This is not / Do not use / 不适用…" 开头行；`deliverables` 来自 `Deliverables` / `Outputs` / `交付物` / `输出`。代码围栏内文本跳过。每类最多 4 条、每条≤180 字，并去除控制/格式字符、转义 `<` `>` 防止伪装成系统标签。`content_sha256` 是读取到的 `SKILL.md` 字节快照哈希。
+- **匹配排序**：查询与字段共用确定性词法分词（英文 NFKD/小写/去重音、单复数简单归一、拆 `._-`、长度≥4 或特例 `ppt`/`doc`/`xls` 的 ASCII 前缀匹配；中文二元词并过滤常见任务停用词）。字段权重名称 3、适用场景 2、描述 1、交付物 1；`not_for` 命中每个查询词扣 1.5 分。`query_hits` 为命中去重词数，`relevance` 为加权分；`matched_tokens` / `matched_in` / `not_for_hits` 用于解释排序。输入非空但没有可搜索词（如单字母、纯标点）返回空，不视为列出全部。该匹配只理解词面，不理解语义、否定句或跨语言同义表达。
+- **插件合并（`scan-installed`）**：注册表结果优先，同名磁盘项不重复列出，而是把磁盘的 `when_to_use`/`not_for`/`deliverables`/`content_sha256`/`skill_md` 回填到注册表项，`explicit_only` 取两者并集、`truncated` 取磁盘标记，并标 `evidence_level: registry+disk-card` 与 `evidence_name_matched_only: true`（仅按名称匹配，未验证服务器副本与磁盘副本同源）；未回填的注册表项为 `registry-summary`；磁盘独有项为 `origin: disk-scan`、`evidence_level: disk-scan`。最多 20 条，并为磁盘独有项保留最多 4 个名额。宿主服务缺失、返回非数组、抛错、Python 非 0 退出或输出非 JSON 时退回原输出。
+- **`explicit_only` 是软启发式**：对描述、适用场景/禁配片段（磁盘扫描还包括完整正文）检查有限的中英文标记（如 “only when the user explicitly asks/names…”、“仅当用户明确…”、“仅用户点名…”）。宿主加载器不会强制执行该标记，模型必须自行遵守；措辞变体、其他章节、跨语言表达可能漏判，说明性举例也可能误判。任何人都不得把它当作安全或权限边界的证明。
+
 ## 隔离与完整性
 
 - 自 1.6.0 起数据目录默认为 `~/.dsh/skill-airlock`；若新目录不存在或其中没有数据，而旧的 `~/.dsh/skill-scout` 仍有调用记录或隔离候选，则继续使用旧目录（可用环境变量 `SKILL_AIRLOCK_HOME` 重定向，旧变量 `SKILL_SCOUT_HOME` 仍被识别）。下载只写入该数据目录下的 `quarantine/<candidate-id>/skill/`，绝不会写入 `~/.dsh/skills`、`~/.agents/skills`、`~/.claude/skills` 等技能根目录。
@@ -75,5 +85,6 @@ DSH 的 `skill` 工具只加载已注册技能目录中的名字；为了避免�
 - SkillPie 免费下载需要公开接口返回直链；登录、配额耗尽、付费或改变 CDN 域名时不会读取本机凭据，也不会购买或绕过，直接报告缺口。
 - 市场/网络不可达时返回 `source_errors` 或明确错误；部分失败不会伪造成功结果。
 - 搜索为并发执行（每来源一个守护线程），整体 90 秒、单个来源 45 秒超时；已完成来源的结果不会因为其他来源超时而被丢弃，超时或失败的来源写入 `source_errors`，合并顺序与完成顺序无关；守护线程不会在超时后拖住进程退出。
+- 已装技能匹配是词法启发式，不是语义检索或安全审计；宿主注册表摘要与磁盘能力卡可能不一致（会标 `evidence_level`），同名依赖目录优先级，宿主也可能因执行主机策略或 `excludedSkills` 等配置拒绝加载某个候选。匹配结果只用于排序和提示，使用前仍需 `skill` 工具加载完整 `SKILL.md` 并按用户任务判断。
 
 如果本工具不适用，继续用代理自身通用能力完成任务并明确说明没有借用第三方技能，而不是降低安全门槛。

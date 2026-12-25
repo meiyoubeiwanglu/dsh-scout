@@ -660,6 +660,147 @@ class ActivationAndInventoryTests(unittest.TestCase):
             self.assertEqual([x["name"] for x in found], ["pdf-helper"])
             self.assertEqual(Path(found[0]["path"]).resolve(), (roots[0] / "pdf-helper").resolve())
 
+    def test_installed_inventory_builds_compact_capability_cards_from_skill_md(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "root"
+            skill_md = (
+                "---\nname: deck-helper\ndescription: Creates editable slide decks.\n---\n"
+                "# Deck Helper\n"
+                "## When to use this skill\n"
+                "- Turn rough research notes into slides\n"
+                "- Build a presentation from an outline\n"
+                "## Routing boundary\n"
+                "- This is not for spreadsheet calculations\n"
+                "- Do not use for standalone image generation\n"
+                "## Deliverables\n"
+                "- PPTX deck with speaker notes\n"
+                "```md\n## When to use\n- ignored fenced example\n```\n"
+            )
+            write(root / "deck-helper" / "SKILL.md", skill_md)
+            with mock.patch.dict(os.environ, {"SKILL_AIRLOCK_SKILL_ROOTS": str(root)}):
+                found = ss.scan_installed("turn research notes into slides")
+                packaged = ss.scan_installed("pptx deck speaker notes")
+                negative_only = ss.scan_installed("spreadsheet calculations")
+                chinese = ss.scan_installed("提取PDF表格")
+            self.assertEqual([x["name"] for x in found], ["deck-helper"])
+            card = found[0]
+            self.assertIn("when_to_use", card["matched_in"])
+            self.assertIn("Turn rough research notes into slides", card["when_to_use"])
+            self.assertIn("This is not for spreadsheet calculations", card["not_for"])
+            self.assertIn("PPTX deck with speaker notes", card["deliverables"])
+            self.assertFalse(card["explicit_only"])
+            self.assertEqual(len(card["content_sha256"]), 64)
+            self.assertNotIn("ignored fenced example", card["when_to_use"])
+            self.assertIn("deliverables", packaged[0]["matched_in"])
+            self.assertEqual(negative_only, [])
+            self.assertEqual(chinese, [])
+
+    def test_installed_inventory_handles_chinese_explicit_only_and_first_root_duplicate(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            roots = [Path(td) / "root1", Path(td) / "root2"]
+            write(
+                roots[0] / "pdf-table" / "SKILL.md",
+                "---\nname: pdf-table\ndescription: 从 PDF 文件中提取表格并整理成 Excel 工作簿。\n---\n"
+                "## 适用场景\n- 需要从 PDF 提取表格\n",
+            )
+            write(
+                roots[0] / "audit-only" / "SKILL.md",
+                "---\nname: audit-only\ndescription: Audit changes. Use only when the user explicitly asks for an audit.\n---\n",
+            )
+            write(
+                roots[0] / "shared" / "SKILL.md",
+                "---\nname: shared-helper\ndescription: First root version for slides.\n---\n",
+            )
+            write(
+                roots[1] / "shared" / "SKILL.md",
+                "---\nname: shared-helper\ndescription: Second root version for slides.\n---\n",
+            )
+            with mock.patch.dict(os.environ, {"SKILL_AIRLOCK_SKILL_ROOTS": os.pathsep.join(map(str, roots))}):
+                chinese = ss.scan_installed("提取PDF表格")
+                explicit = ss.scan_installed("audit changes")
+                duplicates = ss.scan_installed("slides")
+            self.assertEqual([x["name"] for x in chinese], ["pdf-table"])
+            self.assertIn("pdf", chinese[0]["matched_tokens"])
+            self.assertIn("提取", chinese[0]["matched_tokens"])
+            self.assertEqual([x["name"] for x in explicit], ["audit-only"])
+            self.assertTrue(explicit[0]["explicit_only"])
+            self.assertEqual([x["name"] for x in duplicates], ["shared-helper"])
+            self.assertEqual(Path(duplicates[0]["path"]).resolve(), (roots[0] / "shared").resolve())
+            self.assertIn("First root version", duplicates[0]["description"])
+
+    def test_installed_inventory_honors_when_to_use_frontmatter_explicit_only_and_empty_query_tokens(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "root"
+            write(
+                root / "review-deck" / "SKILL.md",
+                "---\nname: review-deck\ndescription: Creates editable decks.\n"
+                "whenToUse: Turn quarterly review data into a slide deck\n---\n"
+                "# Review Deck\n",
+            )
+            write(
+                root / "explicit-notes" / "SKILL.md",
+                "---\nname: explicit-notes\ndescription: Review helper for release notes.\n---\n"
+                "## Notes\nOnly invoke when the user explicitly names this skill.\n",
+            )
+            write(
+                root / "docx-helper" / "SKILL.md",
+                "---\nname: docx-helper\ndescription: Create editable Word documents.\n---\n",
+            )
+            write(
+                root / "xlsx-helper" / "SKILL.md",
+                "---\nname: xlsx-helper\ndescription: Create spreadsheet workbooks.\n---\n",
+            )
+            with mock.patch.dict(os.environ, {"SKILL_AIRLOCK_SKILL_ROOTS": str(root)}):
+                review = ss.scan_installed("quarterly data slide")
+                explicit = ss.scan_installed("release notes")
+                doc = ss.scan_installed("doc")
+                xls = ss.scan_installed("xls")
+                single_letter = ss.scan_installed("C")
+                punctuation = ss.scan_installed("!!!")
+            self.assertEqual([x["name"] for x in review], ["review-deck"])
+            self.assertIn("Turn quarterly review data into a slide deck", review[0]["when_to_use"])
+            self.assertIn("when_to_use", review[0]["matched_in"])
+            self.assertEqual([x["name"] for x in explicit], ["explicit-notes"])
+            self.assertTrue(explicit[0]["explicit_only"])
+            self.assertEqual([x["name"] for x in doc], ["docx-helper"])
+            self.assertEqual([x["name"] for x in xls], ["xlsx-helper"])
+            self.assertEqual(single_letter, [])
+            self.assertEqual(punctuation, [])
+
+    def test_installed_inventory_project_roots_precede_user_roots_and_caps_skill_md_read(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            project = Path(td) / "project"
+            home = Path(td) / "home"
+            wrong_cwd = Path(td) / "wrong-cwd"
+            write(
+                project / ".dsh" / "skills" / "review-deck" / "SKILL.md",
+                "---\nname: review-deck\ndescription: Project version for quarterly reviews and charts.\n---\n",
+            )
+            write(
+                home / ".dsh" / "skills" / "review-deck" / "SKILL.md",
+                "---\nname: review-deck\ndescription: Generic helper without matching words.\n---\n",
+            )
+            write(
+                home / ".dsh" / "skills" / "big-filler" / "SKILL.md",
+                "---\nname: big-filler\ndescription: Big filler helper.\n---\n" + ("filler line\n" * 100000),
+            )
+            with mock.patch.dict(os.environ, {}, clear=False), \
+                    mock.patch.object(ss.Path, "cwd", return_value=wrong_cwd), \
+                    mock.patch.object(ss.Path, "home", return_value=home):
+                os.environ.pop("SKILL_AIRLOCK_SKILL_ROOTS", None)
+                os.environ.pop("SKILL_SCOUT_SKILL_ROOTS", None)
+                os.environ["SKILL_AIRLOCK_PROJECT_CWD"] = str(project)
+                roots = ss.installed_skill_roots()
+                self.assertLess(roots.index(project / ".dsh" / "skills"), roots.index(home / ".dsh" / "skills"))
+                project_match = ss.scan_installed("project-specific charts")
+                big = ss.scan_installed("filler")
+            self.assertEqual([x["name"] for x in project_match], ["review-deck"])
+            self.assertIn("Project version", project_match[0]["description"])
+            self.assertEqual(Path(project_match[0]["path"]).resolve(), (project / ".dsh" / "skills" / "review-deck").resolve())
+            self.assertEqual([x["name"] for x in big], ["big-filler"])
+            self.assertTrue(big[0]["truncated"])
+            self.assertEqual(len(big[0]["content_sha256"]), 64)
+
 
 class SegmentedScanAndUnicodeTests(unittest.TestCase):
     def test_overlong_line_is_scanned_in_windows_and_flagged(self) -> None:

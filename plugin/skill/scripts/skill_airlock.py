@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 
-VERSION = "1.6.0"
+VERSION = "1.7.0"
 SCHEMA_VERSION = 1
 USER_AGENT = f"skill-airlock/{VERSION} (local skill safety helper)"
 DEFAULT_TIMEOUT = 25
@@ -329,9 +329,157 @@ def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
         else:
             value = raw.strip().strip('"').strip("'")
             i += 1
-        if key in ("name", "description", "license", "version"):
+        if key in ("name", "description", "license", "version", "whentouse", "when_to_use", "when-to-use"):
             meta[key] = value
     return meta, body
+
+
+_SCAN_MAX_SKILL_BYTES = 1024 * 1024
+_SCAN_MAX_ITEMS = 4
+_SCAN_MAX_SNIPPET = 180
+_SCAN_HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
+_SCAN_NEGATIVE_LINE_RE = re.compile(r"^(?:not for\b|do not use\b|don't use\b|this is not\b|不适用|不要用于|不适合|不能用于)", re.I)
+_SCAN_WHEN_HEADING_RE = re.compile(
+    r"^(?:when to use(?: this skill| vs alternatives)?|when this skill applies|use cases?|"
+    r"适用场景(?:（关键词）)?|何时使用(?:本技能)?)$",
+    re.I,
+)
+_SCAN_NOT_FOR_HEADING_RE = re.compile(
+    r"^(?:routing boundary|not for|when not to use|do not use(?: this skill)?|"
+    r"不适用(?:场景)?|何时不使用|适用边界|不要用于)$",
+    re.I,
+)
+_SCAN_DELIVERABLE_HEADING_RE = re.compile(r"^(?:deliverables?|outputs?|交付物|输出)$", re.I)
+_SCAN_EXPLICIT_ONLY_MARKERS = (
+    "use only when the user explicitly asks",
+    "only when the user explicitly asks",
+    "user explicitly names this skill",
+    "explicitly names this skill",
+    "invoke only when explicitly requested",
+    "only invoke when",
+    "only when explicitly named",
+    "only when the user explicitly names",
+    "only when the user names this skill",
+    "must be explicitly requested",
+    "仅当用户明确",
+    "仅在用户明确",
+    "只有用户明确",
+    "用户明确点名",
+    "用户明确要求时",
+    "仅用户点名",
+    "仅在用户点名",
+    "只有用户点名",
+)
+# Common task words that should not turn a Chinese request into noise matches.
+_SCAN_CJK_STOP_BIGRAMS = frozenset({
+    "帮我", "请你", "帮忙", "一下", "一个", "这份", "这个", "那个", "我们", "我的", "你的",
+    "可以", "需要", "如何", "怎么", "怎样", "什么", "哪些", "用于", "使用", "进行", "以及",
+    "然后", "如果", "不要", "不能", "请帮", "我制", "作一", "一份", "写一", "做一", "关于",
+    "有关", "能否", "是否", "给我", "帮忙", "制作", "完成", "生成", "处理",
+})
+_SCAN_ASCII_STOPWORDS = frozenset({
+    "a", "an", "the", "and", "or", "for", "with", "from", "into", "on", "in", "of", "to", "by", "as", "at",
+    "is", "are", "be", "this", "that", "these", "those", "your", "you", "we", "i", "it", "its", "our", "their",
+    "there", "here", "when", "what", "which", "who", "how", "why", "where", "use", "using", "used", "only",
+    "also", "all", "any", "each", "some", "more", "most", "than", "then", "not", "but", "can", "could", "should",
+    "would", "will", "may", "might", "must", "do", "does", "did", "has", "have", "had", "please", "help", "me",
+    "my", "about", "after", "before", "during", "between", "through", "against", "without", "within", "over",
+    "under", "out", "off", "up", "down", "via", "per",
+})
+
+
+def _scan_tokens(text: Any) -> set[str]:
+    """Small deterministic tokenizer shared by installed-skill queries and metadata."""
+    raw = unicodedata.normalize("NFKD", str(text or "").lower())
+    raw = "".join(ch for ch in raw if not unicodedata.combining(ch))
+    tokens: set[str] = set()
+    for word in re.findall(r"[a-z0-9][a-z0-9+#._-]*", raw):
+        word = word.strip("._-")
+        if len(word) <= 1:
+            continue
+        parts = [word, *(p for p in re.split(r"[._-]+", word) if len(p) > 1)]
+        for part in parts:
+            if part in _SCAN_ASCII_STOPWORDS:
+                continue
+            tokens.add(part)
+            if len(part) > 3 and part.endswith("s") and not part.endswith("ss") and part[:-1] not in _SCAN_ASCII_STOPWORDS:
+                tokens.add(part[:-1])
+    for run in re.findall(r"[\u4e00-\u9fff]+", raw):
+        if len(run) <= 4:
+            tokens.add(run)
+        for i in range(len(run) - 1):
+            bigram = run[i : i + 2]
+            if bigram not in _SCAN_CJK_STOP_BIGRAMS:
+                tokens.add(bigram)
+    return tokens
+
+
+def _scan_heading_kind(title: str) -> str | None:
+    cleaned = title.strip().strip("*_` ").rstrip(":：").strip()
+    if _SCAN_WHEN_HEADING_RE.match(cleaned):
+        return "when_to_use"
+    if _SCAN_NOT_FOR_HEADING_RE.match(cleaned):
+        return "not_for"
+    if _SCAN_DELIVERABLE_HEADING_RE.match(cleaned):
+        return "deliverables"
+    return None
+
+
+def _scan_overlap(query_tokens: set[str], field_tokens: set[str]) -> set[str]:
+    """Exact token overlap plus a conservative ASCII prefix match (ppt → pptx)."""
+    matched: set[str] = set()
+    field_list = list(field_tokens)
+    for token in query_tokens:
+        if token in field_tokens:
+            matched.add(token)
+        elif token.isascii() and ((len(token) >= 4) or token in {"ppt", "doc", "xls"}) and any(
+            other.isascii() and len(other) > len(token) and other.startswith(token)
+            for other in field_list
+        ):
+            matched.add(token)
+    return matched
+
+
+def _scan_append_unique(target: list[str], value: str) -> None:
+    if len(target) >= _SCAN_MAX_ITEMS:
+        return
+    text = sanitize_text(value, _SCAN_MAX_SNIPPET).replace("<", "‹").replace(">", "›")
+    if text and text not in target:
+        target.append(text)
+
+
+def _extract_installed_skill_card(description: str, body: str, frontmatter_when: str = "") -> dict[str, Any]:
+    """Extract compact, line-grounded routing evidence without executing the skill."""
+    sections: dict[str, list[str]] = {"when_to_use": [], "not_for": [], "deliverables": []}
+    for line in str(frontmatter_when or "").splitlines():
+        cleaned = re.sub(r"^\s*(?:[-*+]|\d+[.)])\s*", "", line).strip()
+        if cleaned:
+            _scan_append_unique(sections["when_to_use"], cleaned)
+    current: str | None = None
+    in_fence = False
+    for raw_line in body.splitlines():
+        stripped = raw_line.strip()
+        if stripped.startswith("```") or stripped.startswith("~~~"):
+            in_fence = not in_fence
+            continue
+        if in_fence or not stripped:
+            continue
+        heading = _SCAN_HEADING_RE.match(stripped)
+        if heading:
+            current = _scan_heading_kind(heading.group(2))
+            continue
+        text = re.sub(r"^(?:[-*+]\s+|\d+[.)]\s+)", "", stripped).strip()
+        if not text:
+            continue
+        if current == "not_for" or _SCAN_NEGATIVE_LINE_RE.match(text):
+            _scan_append_unique(sections["not_for"], text)
+        elif current in ("when_to_use", "deliverables"):
+            _scan_append_unique(sections[current], text)
+    # The marker is a deliberately broad heuristic over the frontmatter, body
+    # and evidence snippets. Host loaders do not enforce it; the agent must.
+    explicit_text = " ".join((description, frontmatter_when, body)).casefold()
+    explicit_only = any(marker in explicit_text for marker in _SCAN_EXPLICIT_ONLY_MARKERS)
+    return {**sections, "explicit_only": explicit_only}
 
 
 def installed_skill_roots() -> list[Path]:
@@ -339,15 +487,20 @@ def installed_skill_roots() -> list[Path]:
     if override:
         return [Path(p).expanduser().resolve() for p in override.split(os.pathsep) if p]
     home = Path.home()
+    project_override = _env_first("SKILL_AIRLOCK_PROJECT_CWD", "SKILL_SCOUT_PROJECT_CWD")
+    project_cwd = Path(project_override).expanduser() if project_override else Path.cwd()
     roots = [
+        # DSH filesystem provider ranks project roots before user roots:
+        # project-dsh (100) < project-agents (200) < user-dsh (400) < user-agents (500).
+        # Legacy agent roots follow the same project-before-user convention.
+        project_cwd / ".dsh" / "skills",
+        project_cwd / ".agents" / "skills",
+        project_cwd / ".claude" / "skills",
         home / ".dsh" / "skills",
         home / ".agents" / "skills",
         home / ".claude" / "skills",
         home / ".codebuddy" / "skills",
         home / ".qoder-cn" / "skills",
-        Path.cwd() / ".dsh" / "skills",
-        Path.cwd() / ".agents" / "skills",
-        Path.cwd() / ".claude" / "skills",
     ]
     seen: set[str] = set()
     out: list[Path] = []
@@ -359,11 +512,20 @@ def installed_skill_roots() -> list[Path]:
     return out
 
 
-def scan_installed(query: str = "") -> list[dict[str, Any]]:
-    """Scan installed user-level skill roots. The session catalog remains authoritative."""
-    tokens = [t for t in re.findall(r"[\w\u4e00-\u9fff.+#-]+", query.lower()) if len(t) > 1]
+def scan_installed(query: str = "", limit: int = 20) -> list[dict[str, Any]]:
+    """Scan installed user-level skills into compact capability cards.
+
+    The current DSH session catalog remains authoritative and also includes
+    plugin-bundled/project skills. This on-disk scan supplements it with bounded
+    frontmatter and routing evidence. No cache is kept: SKILL.md bytes are read
+    fresh on every call, so an index can never outlive the installed content.
+    """
+    tokens = _scan_tokens(query)
+    if str(query or "").strip() and not tokens:
+        return []
     found: list[dict[str, Any]] = []
-    seen: set[str] = set()
+    seen_paths: set[str] = set()
+    seen_names: set[str] = set()
     for root in installed_skill_roots():
         if not root.is_dir():
             continue
@@ -378,20 +540,51 @@ def scan_installed(query: str = "") -> list[dict[str, Any]]:
             if not skill_md.is_file():
                 continue
             real = os.path.normcase(os.path.realpath(skill_md))
-            if real in seen:
+            if real in seen_paths:
                 continue
-            seen.add(real)
+            seen_paths.add(real)
             try:
-                text = skill_md.read_text(encoding="utf-8", errors="replace")[:32768]
+                with skill_md.open("rb") as stream:
+                    raw_bytes = stream.read(_SCAN_MAX_SKILL_BYTES + 1)
             except OSError:
                 continue
-            meta, _ = parse_frontmatter(text)
+            truncated = len(raw_bytes) > _SCAN_MAX_SKILL_BYTES
+            snapshot = raw_bytes[:_SCAN_MAX_SKILL_BYTES]
+            text = snapshot.decode("utf-8-sig", errors="replace")
+            meta, body = parse_frontmatter(text)
             name = sanitize_text(meta.get("name") or entry.name, 100)
-            description = sanitize_text(meta.get("description", ""), 420)
-            haystack = f"{name} {entry.name} {description}".lower()
-            score = sum(1 for t in tokens if t in haystack)
+            identity = name.casefold()
+            # First declared root wins duplicate skill names, matching host
+            # skill catalog precedence; later copies remain discoverable via
+            # `roots` but do not produce duplicate recommendations.
+            if identity in seen_names:
+                continue
+            seen_names.add(identity)
+            description = sanitize_text(meta.get("description", ""), 420).replace("<", "‹").replace(">", "›")
+            frontmatter_when = meta.get("whentouse") or meta.get("when_to_use") or meta.get("when-to-use") or ""
+            card = _extract_installed_skill_card(description, body, frontmatter_when)
+            fields = {
+                "name": _scan_tokens(f"{name} {entry.name}"),
+                "description": _scan_tokens(description),
+                "when_to_use": _scan_tokens(" ".join(card["when_to_use"])),
+                "deliverables": _scan_tokens(" ".join(card["deliverables"])),
+            }
+            field_weights = {"name": 3.0, "when_to_use": 2.0, "description": 1.0, "deliverables": 1.0}
+            not_for_tokens = _scan_tokens(" ".join(card["not_for"]))
+            matched_tokens: set[str] = set()
+            matched_in: list[str] = []
+            relevance = 0.0
+            for field, field_tokens in fields.items():
+                overlap = _scan_overlap(tokens, field_tokens)
+                if overlap:
+                    matched_tokens.update(overlap)
+                    matched_in.append(field)
+                    relevance += field_weights.get(field, 1.0) * len(overlap)
+            not_for_hits = sorted(_scan_overlap(tokens, not_for_tokens))
+            score = len(matched_tokens)
             if tokens and score == 0:
                 continue
+            relevance -= 1.5 * len(not_for_hits)
             found.append({
                 "name": name,
                 "path": str(entry),
@@ -399,9 +592,20 @@ def scan_installed(query: str = "") -> list[dict[str, Any]]:
                 "description": description,
                 "root": str(root),
                 "query_hits": score,
+                "relevance": round(relevance, 2),
+                "matched_tokens": sorted(matched_tokens),
+                "matched_in": matched_in,
+                "not_for_hits": not_for_hits,
+                "when_to_use": card["when_to_use"],
+                "not_for": card["not_for"],
+                "deliverables": card["deliverables"],
+                "explicit_only": card["explicit_only"],
+                "content_sha256": hashlib.sha256(snapshot).hexdigest(),
+                "evidence_level": "disk-scan",
+                **({"truncated": True} if truncated else {}),
             })
-    found.sort(key=lambda x: (-x["query_hits"], x["name"].lower()))
-    return found
+    found.sort(key=lambda x: (-x["relevance"], -x["query_hits"], x["name"].lower(), x["path"]))
+    return found[: max(0, limit)]
 
 
 # ---------------------------------------------------------------------------

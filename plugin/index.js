@@ -30,7 +30,7 @@ import {
 const execFileAsync = promisify(execFile);
 
 export const name = "dsh-skill-airlock";
-export const PLUGIN_VERSION = "1.8.1";
+export const PLUGIN_VERSION = "1.9.0";
 
 export const SETTINGS_LIMITS = Object.freeze({
   minDownloads: { min: 100, max: 10_000_000 },
@@ -1151,13 +1151,396 @@ export function buildPythonArgs(input) {
   return args;
 }
 
+// ---------------------------------------------------------------------------
+// Installed-skill matching over DSH's live session skill catalog
+// ---------------------------------------------------------------------------
+
+const REGISTRY_MATCH_LIMIT = 20;
+const ROUTE_MATCH_LIMIT = 5;
+const REGISTRY_ORIGIN = "dsh-skill-registry";
+const DISK_ORIGIN = "disk-scan";
+const OWN_RUNTIME_PROVIDER = "dsh-skill-airlock";
+const REGISTRY_EXCLUDED_NAMES = new Set(["skill-airlock"]);
+const REGISTRY_CJK_STOP_BIGRAMS = new Set([
+  "帮我", "请你", "帮忙", "一下", "一个", "这份", "这个", "那个", "我们", "我的", "你的",
+  "可以", "需要", "如何", "怎么", "怎样", "什么", "哪些", "用于", "使用", "进行", "以及",
+  "然后", "如果", "不要", "不能", "请帮", "我制", "作一", "一份", "写一", "做一", "关于",
+  "有关", "能否", "是否", "给我", "制作", "完成", "生成", "处理",
+]);
+const REGISTRY_ASCII_STOPWORDS = new Set([
+  "a", "an", "the", "and", "or", "for", "with", "from", "into", "on", "in", "of", "to", "by", "as", "at",
+  "is", "are", "be", "this", "that", "these", "those", "your", "you", "we", "i", "it", "its", "our", "their",
+  "there", "here", "when", "what", "which", "who", "how", "why", "where", "use", "using", "used", "only",
+  "also", "all", "any", "each", "some", "more", "most", "than", "then", "not", "but", "can", "could", "should",
+  "would", "will", "may", "might", "must", "do", "does", "did", "has", "have", "had", "please", "help", "me",
+  "my", "about", "after", "before", "during", "between", "through", "against", "without", "within", "over",
+  "under", "out", "off", "up", "down", "via", "per",
+]);
+const REGISTRY_EXPLICIT_ONLY_MARKERS = [
+  "use only when the user explicitly asks",
+  "only when the user explicitly asks",
+  "user explicitly names this skill",
+  "explicitly names this skill",
+  "invoke only when explicitly requested",
+  "only invoke when",
+  "only when explicitly named",
+  "only when the user explicitly names",
+  "only when the user names this skill",
+  "must be explicitly requested",
+  "仅当用户明确",
+  "仅在用户明确",
+  "只有用户明确",
+  "用户明确点名",
+  "用户明确要求时",
+  "仅用户点名",
+  "仅在用户点名",
+  "只有用户点名",
+];
+const REGISTRY_INSTALLED_NOTE =
+  "Installed matches are advisory candidates from DSH's current session skill catalog, ranked primarily by overlap with the task and only secondarily by route keywords. Entries carry registry-summary evidence only (no not_for/deliverables/content hash); path is omitted from route candidates. explicit_only is a heuristic marker that the agent must respect; it is not a hard host gate. Host policy may still reject a candidate when loaded with the skill tool. A match or score is not a selection, proof of quality, or permission to activate.";
+const REGISTRY_SCAN_NOTE =
+  "Installed matches merge advisory candidates from DSH's current session skill catalog with on-disk SKILL.md capability evidence. Registry entries gain not_for/deliverables/content hash when the same name was scanned from disk; entries without those fields only have summary evidence. At most 4 of 20 slots are reserved for disk-only matches. explicit_only is a heuristic marker, not a hard host gate. A match or score is not a selection, proof of quality, or permission to activate; read the full SKILL.md via the skill tool before using an installed skill.";
+
+export function tokenizeInstalledSkillText(text) {
+  const raw = String(text ?? "").normalize("NFKD").toLowerCase().replace(/\p{M}/gu, "");
+  const tokens = new Set();
+  for (const match of raw.matchAll(/[a-z0-9][a-z0-9+#._-]*/g)) {
+    const word = match[0].replace(/^[._-]+|[._-]+$/g, "");
+    if (word.length <= 1) continue;
+    for (const part of [word, ...word.split(/[._-]+/).filter((value) => value.length > 1)]) {
+      if (REGISTRY_ASCII_STOPWORDS.has(part)) continue;
+      tokens.add(part);
+      if (part.length > 3 && part.endsWith("s") && !part.endsWith("ss") && !REGISTRY_ASCII_STOPWORDS.has(part.slice(0, -1))) {
+        tokens.add(part.slice(0, -1));
+      }
+    }
+  }
+  for (const match of raw.matchAll(/[\u4e00-\u9fff]+/g)) {
+    const run = match[0];
+    if (run.length <= 4) tokens.add(run);
+    for (let index = 0; index < run.length - 1; index += 1) {
+      const bigram = run.slice(index, index + 2);
+      if (!REGISTRY_CJK_STOP_BIGRAMS.has(bigram)) tokens.add(bigram);
+    }
+  }
+  return tokens;
+}
+
+function boundedSkillText(value, limit = 180) {
+  const chars = [];
+  for (const ch of String(value ?? "")) {
+    const code = ch.codePointAt(0);
+    if (ch === "\r" || ch === "\n" || ch === "\t") {
+      chars.push(" ");
+    } else if (code < 32 || (code >= 127 && code < 160) || (code >= 0xE0000 && code <= 0xE007F) || /\p{Cf}/u.test(ch)) {
+      chars.push(" ");
+    } else {
+      chars.push(ch);
+    }
+  }
+  // Skill metadata is data, never markup for the model. Neutralize angle
+  // brackets so a description cannot imitate reminder/catalog tags.
+  const text = chars.join("").replace(/\s+/g, " ").trim().replace(/</g, "‹").replace(/>/g, "›");
+  const list = Array.from(text);
+  if (list.length <= limit) return text;
+  return `${list.slice(0, Math.max(0, limit - 1)).join("").trimEnd()}…`;
+}
+
+function summaryWhenToUse(value) {
+  const values = Array.isArray(value) ? value : typeof value === "string" ? value.split(/\r?\n/) : [];
+  const out = [];
+  for (const raw of values) {
+    const text = boundedSkillText(String(raw ?? "").replace(/^\s*(?:[-*+]|\d+[.)])\s*/, ""));
+    if (text && !out.includes(text)) out.push(text);
+    if (out.length >= 4) break;
+  }
+  return out;
+}
+
+function registryTokenOverlap(queryTokens, fieldTokens) {
+  const matched = [];
+  const fieldList = Array.from(fieldTokens);
+  for (const token of queryTokens) {
+    if (fieldTokens.has(token)) {
+      matched.push(token);
+    } else if ((token.length >= 4 || token === "ppt" || token === "doc" || token === "xls") && /^[a-z0-9+#._-]+$/.test(token)
+      && fieldList.some((other) => other.length > token.length && other.startsWith(token))) {
+      matched.push(token);
+    }
+  }
+  return matched;
+}
+
+function hasExplicitOnlyMarker(...texts) {
+  const joined = texts.flat().join(" ").toLowerCase();
+  return REGISTRY_EXPLICIT_ONLY_MARKERS.some((marker) => joined.includes(marker));
+}
+
+/**
+ * Rank live DSH SkillSummary entries by overlap with the task. This is a local
+ * advisory scan only: it never loads or executes a skill and never changes the
+ * skill registry. explicit_only entries stay visible but flagged so the agent
+ * invokes them only when the user explicitly named them.
+ */
+export function matchRegistrySkills(summaries, query, options = {}) {
+  if (!Array.isArray(summaries)) return [];
+  const limit = Math.max(0, Math.min(100, Number.isInteger(options.limit) ? options.limit : 8));
+  const primaryText = String(query ?? "");
+  const primaryTokens = tokenizeInstalledSkillText(primaryText);
+  const secondaryTokens = new Set(
+    Array.from(tokenizeInstalledSkillText(options.secondaryQuery ?? "")).filter((token) => !primaryTokens.has(token)),
+  );
+  const secondaryWeight = typeof options.secondaryWeight === "number" && Number.isFinite(options.secondaryWeight)
+    ? Math.max(0, options.secondaryWeight)
+    : 0.25;
+  const includePath = options.includePath !== false;
+  // A non-empty query that yields no searchable token (for example "C" or
+  // punctuation only) must not behave like "list every installed skill".
+  if (primaryText.trim() && primaryTokens.size === 0) return [];
+  const matches = [];
+  for (const summary of summaries) {
+    if (!isPlainObject(summary) || typeof summary.name !== "string" || !summary.name.trim()) continue;
+    if (summary.provider === OWN_RUNTIME_PROVIDER || REGISTRY_EXCLUDED_NAMES.has(summary.name)) continue;
+    if (summary.invocation && summary.invocation.modelInvocable === false) continue;
+    const name = boundedSkillText(summary.name, 100);
+    const description = boundedSkillText(summary.description, 420);
+    const whenToUse = summaryWhenToUse(summary.whenToUse);
+    const rawWhere = summary.resourceBase?.kind === "directory" && typeof summary.resourceBase.path === "string"
+      ? summary.resourceBase.path
+      : typeof summary.path === "string" ? summary.path : "";
+    const where = boundedSkillText(rawWhere, 400);
+    const fields = {
+      name: tokenizeInstalledSkillText(`${name} ${summary.name}`),
+      description: tokenizeInstalledSkillText(description),
+      when_to_use: tokenizeInstalledSkillText(whenToUse.join(" ")),
+    };
+    const fieldWeights = { name: 3, when_to_use: 2, description: 1 };
+    const matchedTokens = new Set();
+    const primaryMatched = new Set();
+    const secondaryMatched = new Set();
+    const matchedIn = [];
+    let relevance = 0;
+    for (const [field, fieldTokens] of Object.entries(fields)) {
+      const primaryOverlap = registryTokenOverlap(primaryTokens, fieldTokens);
+      const secondaryOverlap = registryTokenOverlap(secondaryTokens, fieldTokens);
+      if (primaryOverlap.length > 0 || secondaryOverlap.length > 0) {
+        matchedIn.push(field);
+        for (const token of primaryOverlap) {
+          matchedTokens.add(token);
+          primaryMatched.add(token);
+        }
+        for (const token of secondaryOverlap) {
+          matchedTokens.add(token);
+          secondaryMatched.add(token);
+        }
+        relevance += (fieldWeights[field] ?? 1) * (primaryOverlap.length + secondaryWeight * secondaryOverlap.length);
+      }
+    }
+    const score = matchedTokens.size;
+    if (primaryTokens.size > 0 && primaryMatched.size === 0) continue;
+    if (primaryTokens.size === 0 && secondaryTokens.size > 0 && secondaryMatched.size === 0) continue;
+    matches.push({
+      name,
+      ...(includePath ? { path: where, path_kind: "session-registry" } : {}),
+      description,
+      when_to_use: whenToUse,
+      not_for: [],
+      deliverables: [],
+      query_hits: score,
+      relevance,
+      primary_hits: primaryMatched.size,
+      secondary_hits: secondaryMatched.size,
+      matched_tokens: Array.from(matchedTokens).sort(),
+      ...(secondaryMatched.size > 0 ? { matched_secondary_tokens: Array.from(secondaryMatched).sort() } : {}),
+      matched_in: matchedIn,
+      not_for_hits: [],
+      explicit_only: summary.explicitOnly === true || summary.metadata?.explicitOnly === true || hasExplicitOnlyMarker(description, whenToUse),
+      evidence_level: "registry-summary",
+      origin: REGISTRY_ORIGIN,
+      source: boundedSkillText(typeof summary.source === "string" ? summary.source : "", 80),
+      provider: boundedSkillText(typeof summary.provider === "string" ? summary.provider : "", 80),
+      ...(summary.invocation ? { invocation: { modelInvocable: summary.invocation.modelInvocable !== false, userInvocable: summary.invocation.userInvocable === true } } : {}),
+    });
+  }
+  matches.sort((left, right) => (
+    right.relevance - left.relevance
+    || right.query_hits - left.query_hits
+    || left.name.localeCompare(right.name)
+    || String(left.path ?? "").localeCompare(String(right.path ?? ""))
+  ));
+  const ratio = typeof options.minRelativeScore === "number" && Number.isFinite(options.minRelativeScore)
+    ? Math.max(0, options.minRelativeScore)
+    : 0;
+  const topRelevance = matches.length > 0 ? matches[0].relevance : 0;
+  const filtered = ratio > 0 && topRelevance > 0
+    ? matches.filter((item) => item.relevance >= topRelevance * ratio)
+    : matches;
+  return filtered.slice(0, limit);
+}
+
+function mergeSkillSnippets(first, second, limit = 4) {
+  const out = [];
+  for (const value of [...(Array.isArray(first) ? first : []), ...(Array.isArray(second) ? second : [])]) {
+    if (typeof value === "string" && value && !out.includes(value)) out.push(value);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+export function backfillRegistrySkillEvidence(registryMatches, diskMatches) {
+  const diskByName = new Map();
+  for (const item of Array.isArray(diskMatches) ? diskMatches : []) {
+    if (!isPlainObject(item) || typeof item.name !== "string") continue;
+    const key = item.name.trim().toLowerCase();
+    if (key && !diskByName.has(key)) diskByName.set(key, item);
+  }
+  return (Array.isArray(registryMatches) ? registryMatches : []).map((item) => {
+    if (!isPlainObject(item) || typeof item.name !== "string") return item;
+    const disk = diskByName.get(item.name.trim().toLowerCase());
+    if (!disk) return { ...item, origin: item.origin || REGISTRY_ORIGIN };
+    return {
+      ...item,
+      when_to_use: mergeSkillSnippets(item.when_to_use, disk.when_to_use),
+      not_for: Array.isArray(disk.not_for) ? disk.not_for : Array.isArray(item.not_for) ? item.not_for : [],
+      deliverables: Array.isArray(disk.deliverables) ? disk.deliverables : Array.isArray(item.deliverables) ? item.deliverables : [],
+      explicit_only: item.explicit_only === true || disk.explicit_only === true,
+      ...(disk.truncated === true ? { truncated: true } : {}),
+      ...(typeof disk.content_sha256 === "string" && disk.content_sha256 ? { content_sha256: disk.content_sha256 } : {}),
+      ...(typeof disk.skill_md === "string" && disk.skill_md ? { skill_md: disk.skill_md } : {}),
+      evidence_level: "registry+disk-card",
+      evidence_sources: [REGISTRY_ORIGIN, DISK_ORIGIN],
+      evidence_name_matched_only: true,
+      origin: item.origin || REGISTRY_ORIGIN,
+    };
+  });
+}
+
+export function mergeInstalledSkillMatches(registryMatches, diskMatches, limit = REGISTRY_MATCH_LIMIT) {
+  const cap = Math.max(0, limit);
+  const diskList = (Array.isArray(diskMatches) ? diskMatches : [])
+    .filter((item) => isPlainObject(item) && typeof item.name === "string")
+    .map((item) => ({ ...item, origin: item.origin || DISK_ORIGIN, evidence_level: item.evidence_level || "disk-scan" }));
+  const registryList = backfillRegistrySkillEvidence(registryMatches, diskList);
+  const registryNames = new Set(registryList
+    .filter((item) => isPlainObject(item) && typeof item.name === "string")
+    .map((item) => item.name.trim().toLowerCase()));
+  const diskUnique = diskList.filter((item) => {
+    const key = item.name.trim().toLowerCase();
+    return key && !registryNames.has(key);
+  });
+  const reserve = Math.min(4, diskUnique.length, cap);
+  const out = [];
+  const seen = new Set();
+  const add = (item) => {
+    if (out.length >= cap || !isPlainObject(item) || typeof item.name !== "string") return false;
+    const key = item.name.trim().toLowerCase();
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    out.push(item);
+    return true;
+  };
+  for (const item of registryList) {
+    if (out.length >= cap - reserve) break;
+    add(item);
+  }
+  for (const item of diskList) add(item);
+  for (const item of registryList) add(item);
+  return out;
+}
+
+export async function resolveWorkingDirectoryLookup(ctx, exec) {
+  const lookup = {};
+  const agent = exec?.agent;
+  if (agent !== undefined) {
+    lookup.scope = agent;
+    if (exec?.signal !== undefined) lookup.signal = exec.signal;
+    try {
+      const workingDirectory = typeof ctx?.get === "function" ? ctx.get("workingDirectory") : undefined;
+      if (workingDirectory && typeof workingDirectory.host === "function") {
+        const host = workingDirectory.host(agent.session);
+        if (host && typeof host.cwd === "string") {
+          lookup.cwd = host.cwd;
+          lookup.host = host.id;
+        }
+      }
+      if (lookup.cwd === undefined && workingDirectory && typeof workingDirectory.ensure === "function") {
+        const cwd = await workingDirectory.ensure(agent, exec?.signal);
+        if (typeof cwd === "string" && cwd) lookup.cwd = cwd;
+      }
+    } catch {}
+  }
+  return lookup;
+}
+
+async function listSessionSkillSummaries(ctx, exec) {
+  const skills = typeof ctx?.get === "function" ? ctx.get("skills") : undefined;
+  if (!skills || typeof skills.list !== "function") return null;
+  const lookup = await resolveWorkingDirectoryLookup(ctx, exec);
+  try {
+    const summaries = await skills.list(lookup);
+    if (!Array.isArray(summaries)) return null;
+    const toolExecHosts = typeof ctx?.get === "function" ? ctx.get("toolExecHosts") : undefined;
+    if (lookup.host !== undefined && toolExecHosts?.allowHostSwitch === false) {
+      return summaries.filter((skill) => {
+        const base = skill?.resourceBase;
+        return base === undefined || base.kind === "url" || (base.kind === "directory" && base.host === lookup.host);
+      });
+    }
+    return summaries;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Add live installed-skill candidates to route/scan-installed output without
+ * changing the Python helper's standalone CLI contract. If DSH's registry is
+ * unavailable (CLI host, tests, startup race), the original output is returned
+ * unchanged.
+ */
+export async function enrichInstalledSkillRun(ctx, parsed, exec, run) {
+  if (!run || run.exitCode !== 0) return run;
+  if (parsed?.command !== "route" && parsed?.command !== "scan-installed") return run;
+  let payload;
+  try { payload = JSON.parse(String(run.stdout ?? "")); } catch { return run; }
+  if (!isPlainObject(payload)) return run;
+  if (parsed.command === "route" && payload.needs_skill !== true) return run;
+  const summaries = await listSessionSkillSummaries(ctx, exec);
+  if (summaries === null) return run;
+  if (parsed.command === "route") {
+    const routeTerms = [
+      ...(Array.isArray(payload.keywords) ? payload.keywords : []),
+      ...(Array.isArray(payload.suggested_queries) ? payload.suggested_queries : []),
+    ].join(" ");
+    payload.installed_matches = matchRegistrySkills(summaries, parsed.task, {
+      secondaryQuery: routeTerms,
+      secondaryWeight: 0.2,
+      minRelativeScore: 0.3,
+      limit: ROUTE_MATCH_LIMIT,
+      includePath: false,
+    });
+    payload.installed_scan = {
+      source: REGISTRY_ORIGIN,
+      total: summaries.length,
+      note: REGISTRY_INSTALLED_NOTE,
+    };
+  } else {
+    const registryMatches = matchRegistrySkills(summaries, parsed.query.join(" "), { limit: REGISTRY_MATCH_LIMIT });
+    const diskMatches = Array.isArray(payload.matches) ? payload.matches : [];
+    payload.matches = mergeInstalledSkillMatches(registryMatches, diskMatches, REGISTRY_MATCH_LIMIT);
+    payload.registry = { available: true, source: REGISTRY_ORIGIN, total: summaries.length };
+    payload.note = REGISTRY_SCAN_NOTE;
+  }
+  return { ...run, stdout: JSON.stringify(payload) };
+}
+
 function truncate(text, max = 4000) {
   return text.length <= max ? text : `${text.slice(0, max)}\n…[truncated ${text.length - max} chars]`;
 }
 
-const RESULT_ARRAY_KEYS = ["results", "items", "findings", "matches", "candidates"];
+const RESULT_ARRAY_KEYS = ["results", "items", "findings", "matches", "candidates", "installed_matches"];
 const TRUNCATION_NOTE =
-  "Result was truncated by the plugin. Run the bundled skill_airlock.py CLI directly for the full report.";
+  "Result was truncated by the plugin. Reduce the query scope or requested item count. Host-only session-registry matches are not available from the standalone CLI.";
 
 function fitsWithin(payload) {
   return JSON.stringify(payload).length <= MAX_RESULT_CHARS;
@@ -1249,7 +1632,7 @@ export function classifyPythonFailure(error) {
   return { timedOut, outputTooLarge };
 }
 
-async function runPython(args, signal, settings = DEFAULT_SETTINGS) {
+async function runPython(args, signal, settings = DEFAULT_SETTINGS, context = {}) {
   if (signal?.aborted) throw new Error("Skill Airlock call aborted");
   const executable = pythonExecutable();
   const floors = normalizeConfig(settings);
@@ -1264,6 +1647,7 @@ async function runPython(args, signal, settings = DEFAULT_SETTINGS) {
       SKILL_AIRLOCK_MIN_DOWNLOADS: String(floors.minDownloads),
       SKILL_AIRLOCK_MIN_ENDORSEMENTS: String(floors.minStars),
       SKILL_AIRLOCK_EXPLORATORY_MODE: floors.exploratoryMode ? "1" : "0",
+      SKILL_AIRLOCK_PROJECT_CWD: typeof context.projectCwd === "string" ? context.projectCwd : "",
     },
     maxBuffer: 12 * 1024 * 1024,
     timeout: EXEC_TIMEOUT_MS,
@@ -1298,20 +1682,20 @@ export function makeToolParameters(settings = DEFAULT_SETTINGS) {
         type: "string",
         enum: ["route", "scan-installed", "search", "inspect", "audit", "activate", "cleanup", "list"],
         description:
-          "Workflow step: route → scan-installed → search → inspect → (read staged code) → activate → cleanup. route classifies whether the task merits a skill and derives precise search queries; list shows quarantined candidates.",
+          "Workflow step: route → scan-installed → search → inspect → (read staged code) → activate → cleanup. route classifies whether the task merits a skill, derives precise search queries and (when worthwhile) lists advisory installed matches from DSH's current session skill catalog; scan-installed returns a deeper local capability scan; list shows quarantined candidates.",
       },
       task: {
         type: "string",
         maxLength: 4000,
         description:
-          "For route: the user's task text (local classification only; never sent to any network service). Returns routing_mode (standard/exploratory), needs_skill, confidence, matched categories/keywords, suggested_queries, and optional general_hint. The plugin applies the configured judgment mode automatically. Simple greetings, basic Q&A, simple calculations, pure lookups, and quick recommendation lists return needs_skill=false; concrete how-to/object-help requests or exploratory generic tasks may be checked.",
+          "For route: the user's task text. Classification and matching happen locally and the task is never sent to a network service; returned skill metadata becomes part of the tool result in model context. Returns routing_mode (standard/exploratory), needs_skill, confidence, matched categories/keywords, suggested_queries, optional general_hint, and when needs_skill=true, installed_matches from DSH's current session skill catalog (up to 5 advisory registry-summary candidates ranked by task overlap with route keywords only as a low-weight boost; no absolute paths). explicit_only is a soft heuristic the agent must respect: use such a skill only when the user names it. Read the full SKILL.md with the skill tool before using a candidate. The plugin applies the configured judgment mode automatically. Simple greetings, basic Q&A, simple calculations, pure lookups, and quick recommendation lists return needs_skill=false.",
       },
       query: {
         type: "array",
         items: { type: "string" },
         maxItems: 4,
         description:
-          "Generic capability keywords for scan-installed or search. Prefer the canonical suggested_queries returned by route; never include secrets, private code, client names, or local paths.",
+          "Generic capability keywords for scan-installed or search. Prefer the canonical suggested_queries returned by route; never include secrets, private code, client names or local paths. scan-installed ranks up to 20 entries from DSH's session skill catalog plus on-disk SKILL.md capability cards (project roots before user roots; up to 4 disk-only slots reserved), backfills same-name registry entries with disk when_to_use (including whenToUse frontmatter), not_for, deliverables and content hash, and marks evidence_level (registry-summary / registry+disk-card / disk-scan). explicit_only is heuristic, not a hard gate.",
       },
       target: {
         type: "string",
@@ -1365,7 +1749,8 @@ export function makeRoutingGuidance(settings = DEFAULT_SETTINGS) {
     floors.exploratoryMode
       ? "Judgment mode is EXPLORATORY (relaxed trigger, enabled in Settings → Skill Airlock): the threshold for starting skill discovery is significantly lower. Consider installed skills and use skill_airlock route/search for a wider range of tasks whenever there is a plausible chance that a skill could improve the outcome—including ordinary how-to, planning, writing, editing, analysis, research, automation, or workflow requests even when they are not typical deliverable categories. route uses exploratory heuristics and may return a medium-confidence suggestion with generic queries; such a signal means 'worth checking', not 'must add'. Greetings, basic definitions, simple arithmetic, pure single-step lookups and quick recommendation lists still gain nothing and should be skipped. After checking installed skills and candidates, only activate a reviewed skill that clearly helps the task; if nothing genuinely improves the result, proceed without adding a skill."
       : "Judgment mode is STANDARD: for substantial deliverables or complex operations where a specialized skill could materially improve quality — making or editing presentations/PPT (including the common typo 'ptt'), Word/PDF documents, Excel spreadsheets, data analysis or cleaning, programming/coding, game development, or large-scale file search/organization — actively use skills. First check whether the currently available installed skills already cover the task and load any that fit. For smaller tasks, if a concrete skill could clearly improve the result, you may check installed skills first; if a gap remains, load `skill-airlock` and follow its workflow. Decide by real expected benefit, not task size alone.",
-    "When using `skill_airlock`, first call command='route' with task='<the user's request>' (local only). If needs_skill is false, proceed directly without marketplace search. If true, use its suggested_queries (route canonicalizes aliases such as ptt→ppt) with command='search'; then inspect a qualifying candidate, read its staged code, and activate only after your own review. A true signal only means a skill might help: check installed skills and candidates first, and if no skill genuinely improves the result, proceed without adding one.",
+    "When using `skill_airlock`, first call command='route' with task='<the user's request>' (local only). If needs_skill is false, proceed directly without marketplace search. If true, inspect the advisory installed_matches (from DSH's current session skill catalog) and load a matching installed skill with the `skill` tool when it genuinely fits; respect explicit_only (only when the user explicitly names that skill) and not_for boundaries. Use scan-installed for deeper local capability evidence when needed, and use suggested_queries (route canonicalizes aliases such as ptt→ppt) with command='search' only for remaining gaps; then inspect a qualifying candidate, read its staged code, and activate only after your own review. A true signal or installed match only means a skill might help or be worth checking: it is not a selection or proof of quality, and if no skill genuinely improves the result, proceed without adding one.",
+    "Activation is permission to use a temporary skill, not evidence that it was read, applied, or that the task succeeded. Report discovered, activated, actually used, and verified outcomes separately.",
     `Temporary activation retention: a single-task skill is kept after its task/turn finishes so the user can promote it to long-stay from the session bar or details page. Do NOT call cleanup immediately at the end of a normal single-task turn; leave it active and the host will reclaim it automatically after the session stays idle for ${floors.tempTtlMinutes} minute(s) (default 5, capped at 60). Call cleanup only when the user explicitly asks to remove it now or immediate removal is required by scope/privacy; never delete a quarantine copy that another session is still using — the host retains referenced copies. While the session is running or the skill is actively referenced, the idle fallback does not delete it; deleting the session cleans its records, and a quarantine copy stays while any other session still actively references it. Long-stay mode is ${floors.longStayEnabled ? "ENABLED" : "disabled"} in Settings → Skill Airlock. ${floors.longStayEnabled ? `When activating, judge whether the task is a long-horizon professional task that genuinely needs repeated skill use across multiple turns or stages in this session (for example an iterative document/coding workflow or staged research). Only then pass long_stay=true; one-shot or single-deliverable tasks stay single-use. Long-stay is still temporary and session-scoped, survives across turns until cleanup/session deletion, and has an idle fallback of ${floors.longStayTtlMinutes} minute(s).` : "Do not pass long_stay=true while it is disabled; use the default single-task activation."} The user can also switch an active temporary skill to long-stay or back from the session bar or its details page; switching to long-stay during the retention window cancels the pending short-term expiry.`,
     "For skill discovery, prefer high-popularity and highly rated skills: read downloads/installs, skill-level stars/likes and recommendation.score from search results; eligible results rank first, with popularity and ratings weighted together. Treat these marketplace-reported metrics as heuristics, not proof of quality or safety.",
     `Current configured recommendation floors: downloads/installs >= ${floors.minDownloads}, skill-level stars/likes >= ${floors.minStars}. They can be raised for a single call, never lowered there; the user can edit them in Settings → Skill Airlock. Standard/exploratory judgment only governs whether to start searching and never relaxes these floors or the isolation, static audit, file-by-file review, and activation gates.`,
@@ -1512,7 +1897,7 @@ function registerTools(ctx, settings) {
         toolCtx.tools.register({
           name: "skill_airlock",
           description:
-            "Run the Skill Airlock workflow: route/classify whether a task could benefit from a skill and derive precise keywords, scan installed skills, search ClawHub/skills.sh/SkillPie with popularity/rating-aware ranking, quarantine and audit a candidate, record manual code review, activate temporarily (single-task by default, or opt-in session long-stay only when the task genuinely spans multiple turns and the setting is enabled), or clean up. The route step honors the user's configured judgment mode (standard or exploratory relaxation): exploratory mode broadens whether to search for plausible-benefit tasks but never lowers reputation floors, audit, review or activation gates; do not force a skill when none genuinely helps. Skips simple Q&A/web lookups; recognizes task keywords such as PPT (and typo ptt), Word, Excel, coding, games, large-scale file tasks and data analysis. Never installs market skills or executes downloaded code.",
+            "Run the Skill Airlock workflow: route/classify whether a task could benefit from a skill, derive precise keywords and check installed skills first, search ClawHub/skills.sh/SkillPie with popularity/rating-aware ranking only for remaining gaps, quarantine and audit a candidate, record manual code review, activate temporarily (single-task by default, or opt-in session long-stay only when the task genuinely spans multiple turns and the setting is enabled), or clean up. route and scan-installed include advisory installed candidates from DSH's live session skill catalog; scan-installed adds on-disk SKILL.md capability cards (when_to_use/not_for/deliverables/content hash) and reserves disk-only slots. route candidates carry summary evidence only (no not_for/deliverables/hash) and omit local paths; read full installed SKILL.md via the skill tool, respect explicit_only as a soft heuristic and not_for boundaries, and treat matches as candidates rather than selections. The route step honors the user's configured judgment mode (standard or exploratory relaxation): exploratory mode broadens whether to search for plausible-benefit tasks but never lowers reputation floors, audit, review or activation gates; do not force a skill when none genuinely helps. Skips simple Q&A/web lookups; recognizes task keywords such as PPT (and typo ptt), Word, Excel, coding, games, large-scale file tasks and data analysis. Never installs market skills or executes downloaded code.",
           parameters: makeToolParameters(settings),
           output: {
             schema: { type: "object" },
@@ -1531,9 +1916,12 @@ function registerTools(ctx, settings) {
             }
             if (parsed.command === "cleanup") return executeManualCleanup(parsed, exec);
             const args = buildPythonArgs(parsed);
+            const pythonContext = parsed.command === "scan-installed"
+              ? { projectCwd: (await resolveWorkingDirectoryLookup(ctx, exec)).cwd }
+              : {};
             let run;
             try {
-              run = await runPython(args, exec?.signal, settings);
+              run = await runPython(args, exec?.signal, settings, pythonContext);
             } catch (error) {
               // The helper may already have written activation.json before it
               // failed, so register the copy before surfacing the failure.
@@ -1544,6 +1932,7 @@ function registerTools(ctx, settings) {
                 ...(fallback && (fallback.tracked || fallback.reason === "already-tracked") ? { note: UNTRACKED_ACTIVATION_NOTE } : {}),
               });
             }
+            run = await enrichInstalledSkillRun(ctx, parsed, exec, run);
             const outcome = recordTurnSkillOutcomeDetailed(exec, parsed, run);
             let untracked = outcome.untracked === true;
             if (parsed.command === "activate" && !outcome.recorded && !untracked) {
